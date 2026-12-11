@@ -17,20 +17,20 @@ import org.json.JSONObject
 import java.time.ZonedDateTime
 
 data class ReportRow(
-    val id: String, val seq: Long, val timeMs: Long, val station: Int, val direction: Direction,
+    val id: String, val seq: Long, val timeMs: Long, val line: Line, val station: Int, val direction: Direction,
     val offsetS: Int, val source: String, val deviceId: String?, val tripId: String?,
 )
 
 /** Un viaggio "sono sul treno": le sue stazioni registrate, dalla prima all'ultima. */
-data class TripRow(val tripId: String, val direction: Direction, val stations: List<Int>, val firstMs: Long, val lastMs: Long)
+data class TripRow(val tripId: String, val line: Line, val direction: Direction, val stations: List<Int>, val firstMs: Long, val lastMs: Long)
 
-data class SegmentRow(val direction: Direction, val from: Int, val to: Int, val avgS: Int, val trips: Int)
+data class SegmentRow(val line: Line, val direction: Direction, val from: Int, val to: Int, val avgS: Int, val trips: Int)
 
 /** Percorso GPS condiviso di un viaggio. */
 data class PointTrip(val tripId: String, val count: Int, val firstMs: Long, val lastMs: Long, val deviceId: String?)
 
 data class TrainNumberRow(
-    val id: String, val timeMs: Long, val station: Int, val direction: Direction,
+    val id: String, val timeMs: Long, val line: Line, val station: Int, val direction: Direction,
     val number: String, val label: String?, val note: String?,
 )
 
@@ -126,18 +126,19 @@ class DevViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** I treni dell'orario vicini alla stazione, dal più vicino ad adesso. */
-    fun trainsAt(station: Int, dir: Direction): List<TrainAtStation> {
+    fun trainsAt(line: Line, station: Int, dir: Direction): List<TrainAtStation> {
         val now = ZonedDateTime.now(ROME)
         val nowMs = now.toInstant().toEpochMilli()
-        return schedule?.trainsAt(station, dir, now, beforeS = 600, afterS = 900).orEmpty()
+        return schedule?.get(line)?.trainsAt(station, dir, now, beforeS = 600, afterS = 900).orEmpty()
             .sortedBy { kotlin.math.abs(it.atStationMs - nowMs) }
     }
 
     // ---- Numeri dei treni ----
 
-    fun saveTrainNumber(station: Int, dir: Direction, train: TrainAtStation?, number: String, note: String) = io("Salvo…") {
+    fun saveTrainNumber(line: Line, station: Int, dir: Direction, train: TrainAtStation?, number: String, note: String) = io("Salvo…") {
         val row = JSONObject()
-            .put("time_ms", System.currentTimeMillis()).put("station", station).put("direction", dir.name)
+            .put("time_ms", System.currentTimeMillis()).put("line", line.id).put("station", station)
+            .put("direction", line.wire(dir))
             .put("train_number", number.trim())
         train?.let { row.put("scheduled_trip", it.tripId).put("scheduled_label", it.label) }
         note.trim().takeIf { it.isNotEmpty() }?.let { row.put("note", it.take(200)) }
@@ -157,7 +158,8 @@ class DevViewModel(app: Application) : AndroidViewModel(app) {
         val arr = api.select("train_numbers", mapOf("select" to "*", "order" to "time_ms.desc", "limit" to "200"))
         _state.update { s -> s.copy(trainNumbers = arr.objects().mapNotNull { o ->
             runCatching {
-                TrainNumberRow(o.getString("id"), o.getLong("time_ms"), o.getInt("station"), Direction.valueOf(o.getString("direction")),
+                val line = o.line()
+                TrainNumberRow(o.getString("id"), o.getLong("time_ms"), line, o.getInt("station"), line.direction(o),
                     o.getString("train_number"), o.optStringOrNull("scheduled_label"), o.optStringOrNull("note"))
             }.getOrNull()
         }) }
@@ -170,21 +172,23 @@ class DevViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadDataNow() {
         val reports = api.select("reports", mapOf("select" to "*", "order" to "seq.desc", "limit" to "500")).objects().mapNotNull { o ->
             runCatching {
-                ReportRow(o.getString("id"), o.getLong("seq"), o.getLong("time_ms"), o.getInt("station"),
-                    Direction.valueOf(o.getString("direction")), o.getInt("offset_s"), o.getString("source"),
+                val line = o.line()
+                ReportRow(o.getString("id"), o.getLong("seq"), o.getLong("time_ms"), line, o.getInt("station"),
+                    line.direction(o), o.getInt("offset_s"), o.getString("source"),
                     o.optStringOrNull("device_id"), o.optStringOrNull("trip_id"))
             }.getOrNull()
         }
         val trips = reports.filter { it.tripId != null }.groupBy { it.tripId!! }.map { (id, rs) ->
             val sorted = rs.sortedBy { it.timeMs }
-            TripRow(id, sorted.first().direction, sorted.map { it.station }, sorted.first().timeMs, sorted.last().timeMs)
+            TripRow(id, sorted.first().line, sorted.first().direction, sorted.map { it.station }, sorted.first().timeMs, sorted.last().timeMs)
         }.sortedByDescending { it.lastMs }
         val segments = api.select("segment_times", mapOf("select" to "*")).objects().mapNotNull { o ->
             runCatching {
-                SegmentRow(Direction.valueOf(o.getString("direction")), o.getInt("from_station"), o.getInt("to_station"),
+                val line = o.line()
+                SegmentRow(line, line.direction(o), o.getInt("from_station"), o.getInt("to_station"),
                     o.getInt("avg_seconds"), o.getInt("trips"))
             }.getOrNull()
-        }.sortedWith(compareBy({ it.direction }, { if (it.direction == Direction.TO_ANAGNINA) it.from else -it.from }))
+        }.sortedWith(compareBy({ LINES.indexOf(it.line) }, { it.direction }, { if (it.direction == Direction.TO_END) it.from else -it.from }))
         val points = api.select("trip_points", mapOf("select" to "trip_id,time_ms,device_id", "order" to "time_ms.desc", "limit" to "5000"))
             .objects().groupBy { it.getString("trip_id") }.map { (id, ps) ->
                 PointTrip(id, ps.size, ps.minOf { it.getLong("time_ms") }, ps.maxOf { it.getLong("time_ms") }, ps.first().optStringOrNull("device_id"))
@@ -256,5 +260,10 @@ class DevViewModel(app: Application) : AndroidViewModel(app) {
 }
 
 private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
+
+/** La linea di una riga del database (le righe di prima della linea B non hanno "line": sono della A). */
+private fun JSONObject.line(): Line = LINES.first { it.id == optString("line", "A").ifEmpty { "A" } }
+
+private fun Line.direction(o: JSONObject): Direction = parseDirection(o.getString("direction"))!!
 
 private fun JSONObject.optStringOrNull(key: String): String? = if (isNull(key)) null else optString(key).ifEmpty { null }

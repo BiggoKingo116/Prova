@@ -103,7 +103,16 @@ private fun LineScreen(
     onFeedback: (Int?) -> Unit, onSettings: () -> Unit, onRequestLocation: () -> Unit,
 ) {
     val p = LocalPalette.current
-    var selected by remember { mutableStateOf<Int?>(null) }
+    val line = state.line
+    // Stazione col pannello aperto; può essere di un'altra linea solo per un attimo, mentre si passa a quella
+    var selectedRef by remember { mutableStateOf<StationRef?>(null) }
+    val selected = selectedRef?.takeIf { it.line == line }?.station
+    val select = { i: Int? -> selectedRef = i?.let { StationRef(line, it) } }
+    /** Apre una stazione di qualsiasi linea (preferita, stazione vicina), passando alla sua linea se serve. */
+    val open = { ref: StationRef ->
+        if (ref.line != line) vm.selectLine(ref.line)
+        selectedRef = ref
+    }
     var startingTrip by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     // Minuti e arrivi si ricalcolano ogni secondo, ogni 5 col risparmio energetico
@@ -120,6 +129,7 @@ private fun LineScreen(
             .padding(bottom = 32.dp)
     ) {
         Header(state, onRetry = vm::load, onSettings = onSettings)
+        LinePicker(line) { l -> selectedRef = null; vm.selectLine(l) }
         Appearing(visible = state.notice != null) { NoticeCard(state.notice.orEmpty(), vm::dismissNotice) }
 
         val trip by vm.trip.collectAsStateWithLifecycle()
@@ -134,36 +144,38 @@ private fun LineScreen(
         state.alerts.forEach { a -> key("alert", a.direction) { Appearing { AlertCard(a) } } }
 
         val context = LocalContext.current
-        val found = (state.location as? Where.Found)?.station
-        val nearbyArrivals = remember(found, now / 1000) {
+        val found = (state.location as? Where.Found)?.ref?.takeIf { it.line == line }?.station
+        val nearbyArrivals = remember(found, line, now / 1000) {
             found?.let { n -> Direction.entries.associateWith { vm.arrivals(n, it) } }
         }
         LocationCard(
-            state.location, arrivals = { d -> nearbyArrivals?.get(d).orEmpty() },
-            onOpenStation = { selected = it },
+            state.location, line, arrivals = { d -> nearbyArrivals?.get(d).orEmpty() },
+            onOpenStation = open,
             onAskPermission = onRequestLocation,
             onOpenSettings = { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) },
         )
 
         val favoriteArrivals = remember(settings.favorites, now / 1000) {
-            settings.favorites.associateWith { st -> Direction.entries.associateWith { vm.arrivals(st, it).firstOrNull() } }
+            settings.favorites.associateWith { ref ->
+                Direction.entries.associateWith { vm.arrivals(ref.line, ref.station, it).firstOrNull() }
+            }
         }
         Appearing(visible = settings.favorites.isNotEmpty()) {
-            FavoritesCard(settings.favorites, arrivals = { st, d -> favoriteArrivals[st]?.get(d) }) { selected = it }
+            FavoritesCard(settings.favorites, arrivals = { ref, d -> favoriteArrivals[ref]?.get(d) }, onOpenStation = open)
         }
         val alert = state.trainAlert
         Appearing(visible = alert != null) { if (alert != null) TrainAlertCard(alert, onCancel = vm::cancelTrainAlert) }
 
         Direction.entries.forEach { d ->
             Appearing(visible = d in state.askConfirm) {
-                ConfirmCard(d, state.delays[d] ?: NO_DATA) { yes -> vm.answerLive(d, yes) }
+                ConfirmCard(line, d, state.delays[d] ?: NO_DATA) { yes -> vm.answerLive(d, yes) }
             }
         }
 
         // Stima in corso per direzione, se ci sono segnalazioni (anche solo storiche)
         Appearing(visible = state.delays.values.any { it.count > 0 }) {
             InfoCard {
-                Direction.entries.forEach { d -> DelayLine(d, state.delays[d] ?: NO_DATA) }
+                Direction.entries.forEach { d -> DelayLine(line, d, state.delays[d] ?: NO_DATA) }
             }
         }
 
@@ -173,7 +185,7 @@ private fun LineScreen(
                 onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onFeedback(null) },
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(containerColor = p.lineA, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = Color.White),
                 contentPadding = PaddingValues(vertical = 14.dp),
             ) { Text("Segnala", fontSize = 16.sp) }
             OutlinedButton(
@@ -182,16 +194,18 @@ private fun LineScreen(
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(50),
                 contentPadding = PaddingValues(vertical = 14.dp),
-            ) { Text("🚇 Sono sul treno", fontSize = 16.sp, color = if (trip?.active != true) p.lineA else p.mute) }
+            ) { Text("🚇 Sono sul treno", fontSize = 16.sp, color = if (trip?.active != true) p.accent else p.mute) }
         }
 
-        val nextTrains = remember(settings.nextTrainLabels, now / 1000) {
+        val nextTrains = remember(settings.nextTrainLabels, line, now / 1000) {
             if (settings.nextTrainLabels == NextTrainLabels.NONE) emptyMap()
             else Direction.entries.associateWith { vm.nextAtEveryStation(it) }
         }
         InfoCard(Modifier.padding(top = 8.dp)) {
             Row(Modifier.padding(bottom = 6.dp)) {
-                val (up, down) = if (settings.reversed) "Anagnina" to "Battistini" else "Battistini" to "Anagnina"
+                val first = line.stations.first().name
+                val last = line.stations.last().name
+                val (up, down) = if (settings.reversed) last to first else first to last
                 Text("↑ $up  ↓ $down", Modifier.weight(1f), color = p.mute, fontSize = 12.sp)
                 Text("in rosso: fermi in stazione", color = p.mute, fontSize = 12.sp)
             }
@@ -199,17 +213,17 @@ private fun LineScreen(
             // Telefono girato: linea in orizzontale (se non disattivato nelle impostazioni)
             val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
             if (landscape && settings.horizontalInLandscape) {
-                HorizontalLineView(state.trains, shown, state.segmentSeconds, selected, state.location.station, myTrain) {
-                    selected = it
+                HorizontalLineView(line, state.trains, shown, state.segmentSeconds, selected, state.location.stationOn(line), myTrain) {
+                    select(it)
                 }
             } else {
-                LineView(state.trains, shown, state.segmentSeconds, selected, state.location.station, nextTrains,
+                LineView(line, state.trains, shown, state.segmentSeconds, selected, state.location.stationOn(line), nextTrains,
                     myTrainId = myTrain) {
-                    selected = it
+                    select(it)
                 }
             }
         }
-        Footer()
+        Footer(line)
     }
 
     // Avviso "il treno sta arrivando": su Android 13+ serve prima il permesso per le notifiche
@@ -238,7 +252,7 @@ private fun LineScreen(
     }
     if (startingTrip) {
         StartTripSheet(
-            state.location.station, shareTrack = settings.shareGpsTrack,
+            line, state.location.stationOn(line), shareTrack = settings.shareGpsTrack,
             onShareTrackChange = { v -> vm.updateSettings { it.copy(shareGpsTrack = v) } },
             onDismiss = { startingTrip = false },
         ) { d, st ->
@@ -254,18 +268,19 @@ private fun LineScreen(
 
     selected?.let { i ->
         // Ricalcolati a ogni secondo, così i minuti scalano mentre il pannello è aperto
-        val toBattistini = remember(i, now / 1000) { vm.arrivals(i, Direction.TO_BATTISTINI) }
-        val toAnagnina = remember(i, now / 1000) { vm.arrivals(i, Direction.TO_ANAGNINA) }
+        val toStart = remember(i, line, now / 1000) { vm.arrivals(i, Direction.TO_START) }
+        val toEnd = remember(i, line, now / 1000) { vm.arrivals(i, Direction.TO_END) }
+        val ref = StationRef(line, i)
         StationSheet(
-            i, toBattistini, toAnagnina,
-            favorite = i in settings.favorites,
-            alert = state.trainAlert?.takeIf { it.station == i },
-            onToggleFavorite = { vm.updateSettings { it.toggleFavorite(i) } },
+            line, i, toStart, toEnd,
+            favorite = ref in settings.favorites,
+            alert = state.trainAlert?.takeIf { it.line == line && it.station == i },
+            onToggleFavorite = { vm.updateSettings { it.toggleFavorite(ref) } },
             onArrived = { dir -> vm.reportArrivedNow(i, dir) },
             onAlert = { dir -> setAlert(i, dir) },
             onCancelAlert = vm::cancelTrainAlert,
-            onFeedback = { selected = null; onFeedback(i) },
-        ) { selected = null }
+            onFeedback = { select(null); onFeedback(i) },
+        ) { select(null) }
     }
 }
 
@@ -283,14 +298,15 @@ fun Appearing(visible: Boolean = true, content: @Composable () -> Unit) {
 @Composable
 private fun Header(state: UiState, onRetry: () -> Unit, onSettings: () -> Unit) {
     val p = LocalPalette.current
+    val line = state.line
     Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).clip(CircleShape).background(p.lineA), contentAlignment = Alignment.Center) {
-            Text("A", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 24.sp)
+        AnimatedContent(line, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) }, label = "simbolo") {
+            LineBadge(it)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text("Metro A", color = p.ink, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-            Text("Battistini – Anagnina", color = p.mute, fontSize = 14.sp)
+            Text(line.name, color = p.ink, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+            Text(line.span, color = p.mute, fontSize = 14.sp, maxLines = 1)
         }
         Column(horizontalAlignment = Alignment.End) {
             AnimatedContent(
@@ -315,14 +331,14 @@ private fun Header(state: UiState, onRetry: () -> Unit, onSettings: () -> Unit) 
                 val animated by animateFloatAsState(progress.fraction ?: 0f, tween(400), label = "progresso")
                 val bar = Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(50))
                 if (progress.fraction != null) {
-                    LinearProgressIndicator({ animated }, bar, color = p.lineA, trackColor = p.rule)
+                    LinearProgressIndicator({ animated }, bar, color = p.accent, trackColor = p.rule)
                 } else {
-                    LinearProgressIndicator(bar, color = p.lineA, trackColor = p.rule)
+                    LinearProgressIndicator(bar, color = p.accent, trackColor = p.rule)
                 }
             }
             state.error != null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Orario non disponibile: ${state.error}", Modifier.weight(1f), color = p.lineA, fontSize = 13.sp)
-                TextButton(onClick = onRetry) { Text("Riprova", color = p.lineA) }
+                Text("Orario non disponibile: ${state.error}", Modifier.weight(1f), color = p.accent, fontSize = 13.sp)
+                TextButton(onClick = onRetry) { Text("Riprova", color = p.accent) }
             }
             state.scheduleDownloadedAtMs != null -> {
                 val day = SimpleDateFormat("d/M", Locale.ITALY).format(Date(state.scheduleDownloadedAtMs))
@@ -333,11 +349,39 @@ private fun Header(state: UiState, onRetry: () -> Unit, onSettings: () -> Unit) 
     }
 }
 
+/** Le linee fra cui scegliere: la B1 è la diramazione della B da Bologna a Jonio. */
 @Composable
-private fun Footer() {
+private fun LinePicker(current: Line, onSelect: (Line) -> Unit) {
+    val p = LocalPalette.current
+    val haptic = LocalHapticFeedback.current
+    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LINES.forEach { l ->
+            val chosen = l == current
+            Surface(
+                onClick = { if (!chosen) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect(l) } },
+                shape = RoundedCornerShape(50),
+                color = if (chosen) Color(l.color) else p.surface,
+                border = if (chosen) null else androidx.compose.foundation.BorderStroke(1.dp, p.rule),
+            ) {
+                Text(
+                    if (l.id == "B1") "B1 · Jonio" else "Linea ${l.id}",
+                    color = if (chosen) Color.White else p.ink, fontSize = 14.sp,
+                    fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Footer(line: Line) {
     val p = LocalPalette.current
     Text(
-        "Colonna sinistra: verso Battistini. Destra: verso Anagnina. Tocca una stazione per i prossimi passaggi.\n\n" +
+        "Colonna sinistra: verso ${line.stations.first().name}. Destra: verso ${line.stations.last().name}. " +
+            "Tocca una stazione per i prossimi passaggi.\n\n" +
+            (if (line != LINE_A) "Fra Laurentina e Bologna passano i treni della B e della B1: qui sono mostrati " +
+                "quelli della ${line.id} e quelli dell'altra diramazione diretti a Laurentina.\n\n" else "") +
             "Il feed in tempo reale di Roma Mobilità non include la metropolitana: posizioni e arrivi sono " +
             "calcolati dall'orario programmato (GTFS di Roma Mobilità, dati ATAC) e corretti con le segnalazioni " +
             "degli utenti. Quelle degli ultimi 20 minuti contano di più; altrimenti si usa la media della stessa fascia oraria.",
@@ -348,7 +392,7 @@ private fun Footer() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StationSheet(
-    index: Int, toBattistini: List<Arrival>, toAnagnina: List<Arrival>,
+    line: Line, index: Int, toStart: List<Arrival>, toEnd: List<Arrival>,
     favorite: Boolean, alert: TrainAlert?,
     onToggleFavorite: () -> Unit, onArrived: (Direction) -> ReportOutcome, onAlert: (Direction) -> String,
     onCancelAlert: () -> Unit, onFeedback: () -> Unit, onDismiss: () -> Unit,
@@ -358,25 +402,25 @@ private fun StationSheet(
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = p.surface) {
         Column(Modifier.padding(horizontal = 22.dp).padding(bottom = 28.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(STATIONS[index].name, color = p.ink, fontSize = 24.sp, fontWeight = FontWeight.SemiBold,
+                Text(line.stations[index].name, color = p.ink, fontSize = 24.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f))
                 TextButton(onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onToggleFavorite() }) {
                     AnimatedContent(favorite, label = "preferita") { fav ->
-                        Text(if (fav) "★ Preferita" else "☆ Preferita", color = if (fav) p.lineA else p.mute, fontSize = 15.sp)
+                        Text(if (fav) "★ Preferita" else "☆ Preferita", color = if (fav) p.accent else p.mute, fontSize = 15.sp)
                     }
                 }
             }
             Spacer(Modifier.height(4.dp))
-            for (dir in listOf(Direction.TO_BATTISTINI, Direction.TO_ANAGNINA)) {
+            for (dir in listOf(Direction.TO_START, Direction.TO_END)) {
                 DirectionRow(
-                    index, dir, if (dir == Direction.TO_BATTISTINI) toBattistini else toAnagnina,
+                    line, index, dir, if (dir == Direction.TO_START) toStart else toEnd,
                     alert = alert?.takeIf { it.direction == dir },
                     onArrived = { onArrived(dir) }, onAlert = { onAlert(dir) }, onCancelAlert = onCancelAlert,
                 )
             }
             HorizontalDivider(color = p.rule)
             TextButton(onClick = onFeedback, contentPadding = PaddingValues(0.dp)) {
-                Text("Treni in anticipo o in ritardo? Segnala", color = p.lineA)
+                Text("Treni in anticipo o in ritardo? Segnala", color = p.accent)
             }
         }
     }
@@ -384,18 +428,18 @@ private fun StationSheet(
 
 @Composable
 private fun DirectionRow(
-    station: Int, dir: Direction, arrivals: List<Arrival>, alert: TrainAlert?,
+    line: Line, station: Int, dir: Direction, arrivals: List<Arrival>, alert: TrainAlert?,
     onArrived: () -> ReportOutcome, onAlert: () -> String, onCancelAlert: () -> Unit,
 ) {
     // Al capolinea di partenza si segnala la partenza invece dell'arrivo
-    val departure = isStartOfLine(station, dir)
+    val departure = line.isStartOfLine(station, dir)
     val p = LocalPalette.current
     val haptic = LocalHapticFeedback.current
     var result by remember { mutableStateOf<String?>(null) }
     HorizontalDivider(color = p.rule)
     Column(Modifier.padding(vertical = 10.dp).animateContentSize(spring(stiffness = 400f))) {
-        Text(directionLabel(dir), color = p.mute, fontSize = 14.sp)
-        if (isEndOfLine(station, dir)) {
+        Text(directionLabel(line, dir), color = p.mute, fontSize = 14.sp)
+        if (line.isEndOfLine(station, dir)) {
             Text("Capolinea", color = p.mute, fontSize = 16.sp)
         } else {
             if (arrivals.isEmpty()) {
@@ -416,17 +460,17 @@ private fun DirectionRow(
                         result = outcomeText(onArrived())
                     },
                     contentPadding = PaddingValues(0.dp),
-                ) { Text(if (departure) "Treno partito adesso" else "Treno arrivato adesso", color = p.lineA) }
+                ) { Text(if (departure) "Treno partito adesso" else "Treno arrivato adesso", color = p.accent) }
                 Spacer(Modifier.weight(1f))
                 if (alert != null) {
                     TextButton(onClick = onCancelAlert, contentPadding = PaddingValues(0.dp)) {
-                        Text("🔔 Annulla avviso", color = p.lineA)
+                        Text("🔔 Annulla avviso", color = p.accent)
                     }
                 } else {
                     TextButton(
                         onClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); result = onAlert() },
                         contentPadding = PaddingValues(0.dp),
-                    ) { Text("🔔 Avvisami", color = p.lineA) }
+                    ) { Text("🔔 Avvisami", color = p.accent) }
                 }
             }
             result?.let { Text(it, color = p.mute, fontSize = 12.sp) }
@@ -438,26 +482,26 @@ private fun DirectionRow(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StartTripSheet(
-    nearby: Int?, shareTrack: Boolean, onShareTrackChange: (Boolean) -> Unit,
+    line: Line, nearby: Int?, shareTrack: Boolean, onShareTrackChange: (Boolean) -> Unit,
     onDismiss: () -> Unit, onStart: (Direction, Int) -> Unit,
 ) {
     val p = LocalPalette.current
-    var station by remember { mutableIntStateOf(nearby ?: 11) }
+    var station by remember { mutableIntStateOf(nearby ?: line.defaultStation) }
     var dir by remember { mutableStateOf<Direction?>(null) }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = p.surface) {
         Column(Modifier.padding(horizontal = 22.dp).padding(bottom = 28.dp)) {
-            Text("🚇 Sono sul treno", color = p.ink, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+            Text("🚇 Sono sul treno della ${line.id}", color = p.ink, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 "L'app riconosce le stazioni che passi (anche a schermo spento) e le condivide con l'orario: così " +
                     "tutti vedono quanto ci mettono davvero i treni. Di base condivide solo stazione e ora.",
                 color = p.mute, fontSize = 14.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
             )
             Text("Sei salito a", color = p.mute, fontSize = 14.sp)
-            StationPicker(station) { station = it }
+            StationPicker(line, station) { station = it }
             Text("Direzione", color = p.mute, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Direction.entries.filterNot { isEndOfLine(station, it) }.forEach { d ->
-                    FilterChip(selected = dir == d, onClick = { dir = d }, label = { Text(directionLabel(d)) }, colors = chipColors())
+                Direction.entries.filterNot { line.isEndOfLine(station, it) }.forEach { d ->
+                    FilterChip(selected = dir == d, onClick = { dir = d }, label = { Text(directionLabel(line, d)) }, colors = chipColors())
                 }
             }
             // Scelta dell'utente, spenta di base: il percorso GPS aiuta a riconoscere meglio le stazioni
@@ -469,15 +513,15 @@ private fun StartTripSheet(
                         color = p.mute, fontSize = 12.sp, lineHeight = 16.sp)
                 }
                 Switch(checked = shareTrack, onCheckedChange = onShareTrackChange,
-                    colors = SwitchDefaults.colors(checkedTrackColor = p.lineA, checkedThumbColor = Color.White))
+                    colors = SwitchDefaults.colors(checkedTrackColor = p.accent, checkedThumbColor = Color.White))
             }
-            val chosen = dir?.takeIf { !isEndOfLine(station, it) }
+            val chosen = dir?.takeIf { !line.isEndOfLine(station, it) }
             Button(
                 onClick = { chosen?.let { onStart(it, station) } },
                 enabled = chosen != null,
                 modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
                 shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(containerColor = p.lineA, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = Color.White),
                 contentPadding = PaddingValues(vertical = 14.dp),
             ) { Text("Inizia il viaggio", fontSize = 16.sp) }
         }

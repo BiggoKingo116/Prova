@@ -31,18 +31,34 @@ sealed interface Where {
     /** In attesa della prima posizione. */
     data object Searching : Where
 
-    /** Stazione più vicina [station] a [distanceM] metri; [precise] false se l'utente ha concesso solo la posizione approssimativa. */
-    data class Found(val station: Int, val distanceM: Int, val accuracyM: Int, val precise: Boolean) : Where {
+    /**
+     * Stazione più vicina [ref] (di qualsiasi linea) a [distanceM] metri; [precise] false se l'utente ha concesso
+     * solo la posizione approssimativa.
+     */
+    data class Found(val ref: StationRef, val distanceM: Int, val accuracyM: Int, val precise: Boolean) : Where {
         val atStation: Boolean get() = distanceM <= NEARBY_MAX_M && accuracyM <= PRECISE_ENOUGH_M
     }
 }
 
-/** La stazione in cui ci si trova, se si è entro [NEARBY_MAX_M]. */
-val Where.station: Int? get() = (this as? Where.Found)?.takeIf { it.atStation }?.station
+/** La stazione della [line] in cui ci si trova, se si è entro [NEARBY_MAX_M]. */
+fun Where.stationOn(line: Line): Int? = (this as? Where.Found)?.takeIf { it.atStation && it.ref.line == line }?.ref?.station
 
-fun whereFrom(lat: Double, lon: Double, accuracyM: Float, precise: Boolean): Where.Found {
-    val i = nearestStation(lat, lon, maxM = Double.POSITIVE_INFINITY)!!
-    return Where.Found(i, distanceToStation(lat, lon, i).toInt(), accuracyM.toInt(), precise)
+/** Fra due stazioni di linee diverse a meno di questa differenza si sceglie quella della linea che si sta guardando. */
+private const val SAME_PLACE_M = 150
+
+/**
+ * La stazione più vicina fra tutte le linee. Dove più linee hanno una stazione nello stesso posto
+ * (Termini, il tratto comune di B e B1) vince quella della linea [preferred].
+ */
+fun whereFrom(lat: Double, lon: Double, accuracyM: Float, precise: Boolean, preferred: Line = LINE_A): Where.Found {
+    val best = LINES.map { line ->
+        val i = line.nearestStation(lat, lon, maxM = Double.POSITIVE_INFINITY)!!
+        StationRef(line, i) to line.distanceTo(lat, lon, i)
+    }
+    val nearest = best.minBy { it.second }
+    val mine = best.first { it.first.line == preferred }
+    val (ref, d) = if (mine.second <= nearest.second + SAME_PLACE_M) mine else nearest
+    return Where.Found(ref, d.toInt(), accuracyM.toInt(), precise)
 }
 
 /**

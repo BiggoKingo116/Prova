@@ -50,10 +50,10 @@ fun DevScreen(vm: DevViewModel, openMetroA: () -> Unit) {
                 Text("MetroA Dev", color = p.ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                 Text(s.email ?: "non connesso", color = p.mute, fontSize = 12.sp)
             }
-            TextButton(onClick = openMetroA) { Text("MetroA", color = p.lineA) }
+            TextButton(onClick = openMetroA) { Text("MetroA", color = p.accent) }
             if (s.email != null) TextButton(onClick = vm::logout) { Text("Esci", color = p.mute) }
         }
-        if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = p.lineA, trackColor = p.rule)
+        if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = p.accent, trackColor = p.rule)
         s.message?.let { m ->
             Box(Modifier.padding(horizontal = 16.dp)) { NoticeCard(m, vm::dismissMessage) }
         }
@@ -84,7 +84,7 @@ private fun LoginPane(vm: DevViewModel) {
         Button(
             onClick = { vm.login(email, password) }, enabled = email.isNotBlank() && password.isNotEmpty(),
             modifier = Modifier.fillMaxWidth().padding(top = 16.dp), shape = RoundedCornerShape(50),
-            colors = ButtonDefaults.buttonColors(containerColor = p.lineA, contentColor = Color.White),
+            colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = Color.White),
         ) { Text("Entra") }
     }
 }
@@ -105,7 +105,7 @@ private fun NotDeveloperPane() {
 private fun DeveloperTabs(vm: DevViewModel, s: DevState) {
     var tab by rememberSaveable { mutableStateOf(Tab.TRAINS) }
     val p = LocalPalette.current
-    TabRow(selectedTabIndex = tab.ordinal, containerColor = p.bg, contentColor = p.lineA) {
+    TabRow(selectedTabIndex = tab.ordinal, containerColor = p.bg, contentColor = p.accent) {
         Tab.entries.forEach { t -> Tab(selected = tab == t, onClick = { tab = t }, text = { Text(t.label) }) }
     }
     Box(Modifier.fillMaxSize()) {
@@ -122,23 +122,32 @@ private fun DeveloperTabs(vm: DevViewModel, s: DevState) {
 @Composable
 private fun TrainsTab(vm: DevViewModel, s: DevState) {
     val p = LocalPalette.current
-    var station by rememberSaveable { mutableIntStateOf(11) }
-    var dir by rememberSaveable { mutableStateOf(Direction.TO_ANAGNINA) }
+    var lineId by rememberSaveable { mutableStateOf(LINE_A.id) }
+    val line = lineById(lineId)
+    var station by rememberSaveable { mutableIntStateOf(LINE_A.defaultStation) }
+    var dir by rememberSaveable { mutableStateOf(Direction.TO_END) }
     var number by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
     var chosenTrip by rememberSaveable { mutableStateOf<String?>(null) }
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(10_000); tick++ } }
-    val trains = remember(station, dir, tick, s.scheduleReady) { vm.trainsAt(station, dir) }
+    val trains = remember(line, station, dir, tick, s.scheduleReady) { vm.trainsAt(line, station, dir) }
     // Di base il treno più vicino ad adesso
     val chosen = trains.firstOrNull { it.tripId == chosenTrip } ?: trains.firstOrNull()
 
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("Dove hai visto il treno", color = p.mute, fontSize = 13.sp)
-        StationPicker(station) { station = it; chosenTrip = null }
+        Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LINES.forEach { l ->
+                FilterChip(selected = l == line, label = { Text("Linea ${l.id}") }, colors = chipColors(), onClick = {
+                    lineId = l.id; station = l.defaultStation; chosenTrip = null
+                })
+            }
+        }
+        StationPicker(line, station) { station = it; chosenTrip = null }
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Direction.entries.filterNot { isEndOfLine(station, it) }.forEach { d ->
-                FilterChip(selected = dir == d, onClick = { dir = d; chosenTrip = null }, label = { Text(directionLabel(d)) },
+            Direction.entries.filterNot { line.isEndOfLine(station, it) }.forEach { d ->
+                FilterChip(selected = dir == d, onClick = { dir = d; chosenTrip = null }, label = { Text(directionLabel(line, d)) },
                     colors = chipColors())
             }
         }
@@ -153,10 +162,10 @@ private fun TrainsTab(vm: DevViewModel, s: DevState) {
                 val min = ((t.atStationMs - now) / 60_000).toInt()
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = chosen?.tripId == t.tripId, onClick = { chosenTrip = t.tripId },
-                        colors = RadioButtonDefaults.colors(selectedColor = p.lineA))
+                        colors = RadioButtonDefaults.colors(selectedColor = p.accent))
                     Column {
                         Text(t.label, color = p.ink, fontSize = 15.sp)
-                        Text("a ${STATIONS[station].name} alle ${fmt(t.atStationMs)} " +
+                        Text("a ${line.stations[station].name} alle ${fmt(t.atStationMs)} " +
                             if (min >= 0) "(tra $min min)" else "(${-min} min fa)", color = p.mute, fontSize = 12.sp)
                     }
                 }
@@ -170,16 +179,16 @@ private fun TrainsTab(vm: DevViewModel, s: DevState) {
         OutlinedTextField(note, { note = it.take(200) }, label = { Text("Nota (facoltativa)") },
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         Button(
-            onClick = { vm.saveTrainNumber(station, dir, chosen, number, note); number = ""; note = "" },
+            onClick = { vm.saveTrainNumber(line, station, dir, chosen, number, note); number = ""; note = "" },
             enabled = TRAIN_NUMBER.matches(number.trim()) && !s.busy,
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp), shape = RoundedCornerShape(50),
-            colors = ButtonDefaults.buttonColors(containerColor = p.lineA, contentColor = Color.White),
+            colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = Color.White),
         ) { Text("Salva numero") }
 
         Row(Modifier.padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Numeri registrati (${s.trainNumbers.size})", color = p.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f))
-            TextButton(onClick = vm::loadTrainNumbers) { Text("Aggiorna", color = p.lineA) }
+            TextButton(onClick = vm::loadTrainNumbers) { Text("Aggiorna", color = p.accent) }
         }
         // Quante volte è stato visto ogni convoglio
         val counts = s.trainNumbers.groupingBy { it.number }.eachCount().entries.sortedByDescending { it.value }
@@ -192,7 +201,7 @@ private fun TrainsTab(vm: DevViewModel, s: DevState) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Treno ${t.number}", color = p.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${fmt(t.timeMs, DAY_HM)} · ${STATIONS[t.station].name} → ${STATIONS[t.direction.terminus].name}",
+                        Text("${fmt(t.timeMs, DAY_HM)} · ${t.line.id} · ${t.line.stations[t.station].name} → ${t.line.terminusName(t.direction)}",
                             color = p.mute, fontSize = 13.sp)
                         t.label?.let { Text(it, color = p.mute, fontSize = 13.sp) }
                         t.note?.let { Text("“$it”", color = p.ink, fontSize = 13.sp) }
@@ -240,7 +249,7 @@ private fun GpsTab(vm: DevViewModel, s: DevState) {
                     Text("In attesa della prima posizione…", color = p.mute)
                 } else {
                     val w = best.where
-                    Text(if (w.atStation) "Sei a ${STATIONS[w.station].name}" else "Più vicina: ${STATIONS[w.station].name}",
+                    Text((if (w.atStation) "Sei a ${w.ref.name}" else "Più vicina: ${w.ref.name}") + " (${w.ref.line.name})",
                         color = p.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     Text("${w.distanceM} m · ±${w.accuracyM} m · ${best.provider} · ${(now - best.fixMs) / 1000} s fa",
                         color = p.mute, fontSize = 13.sp)
@@ -253,8 +262,9 @@ private fun GpsTab(vm: DevViewModel, s: DevState) {
                     )
                     Text("%.5f, %.5f".format(best.lat, best.lon), color = p.mute, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                     // Le tre stazioni più vicine, per vedere quanto è netta la scelta
-                    val near = STATIONS.indices.sortedBy { distanceToStation(best.lat, best.lon, it) }.take(3)
-                    Text(near.joinToString("  ·  ") { "${STATIONS[it].name} ${distanceToStation(best.lat, best.lon, it).toInt()} m" },
+                    val near = LINES.flatMap { l -> l.indices.map { StationRef(l, it) } }
+                        .sortedBy { it.line.distanceTo(best.lat, best.lon, it.station) }.take(3)
+                    Text(near.joinToString("  ·  ") { "${it.name} (${it.line.id}) ${it.line.distanceTo(best.lat, best.lon, it.station).toInt()} m" },
                         color = p.mute, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
                 }
             }
@@ -264,7 +274,7 @@ private fun GpsTab(vm: DevViewModel, s: DevState) {
             s.gps.forEach { f ->
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     Text("${fmt(f.receivedMs, HMS)} ${if (f.accepted) "✓" else "✗"} ${f.provider.padEnd(7)} ±${f.accuracyM.toInt()}m " +
-                        "${STATIONS[f.where.station].name} ${f.where.distanceM}m${if (f.where.atStation) " ●" else ""}",
+                        "${f.where.ref.line.id} ${f.where.ref.name} ${f.where.distanceM}m${if (f.where.atStation) " ●" else ""}",
                         color = if (f.accepted) p.ink else p.mute, fontSize = 12.sp, fontFamily = FontFamily.Monospace, softWrap = false)
                 }
             }
@@ -284,7 +294,7 @@ private fun DataTab(vm: DevViewModel, s: DevState) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             DataView.entries.forEach { v -> FilterChip(selected = view == v, onClick = { view = v }, label = { Text(v.label) }, colors = chipColors()) }
-            TextButton(onClick = vm::loadData) { Text("Aggiorna", color = p.lineA) }
+            TextButton(onClick = vm::loadData) { Text("Aggiorna", color = p.accent) }
         }
         when (view) {
             DataView.REPORTS -> ReportsList(vm, s.reports)
@@ -305,7 +315,7 @@ private fun ReportsList(vm: DevViewModel, reports: List<ReportRow>) {
         var confirmDevice by remember { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("${fmt(r.timeMs, DAY_HM)}  ${STATIONS[r.station].name} → ${STATIONS[r.direction.terminus].name}",
+                Text("${fmt(r.timeMs, DAY_HM)}  ${r.line.id} · ${r.line.stations[r.station].name} → ${r.line.terminusName(r.direction)}",
                     color = p.ink, fontSize = 14.sp)
                 Text("${r.source} · ${formatOffsetShort(r.offsetS)} · tel ${r.deviceId?.take(8) ?: "?"}" +
                     (r.tripId?.let { " · viaggio ${it.take(8)}" } ?: ""), color = p.mute, fontSize = 12.sp)
@@ -334,7 +344,7 @@ private fun TripsList(vm: DevViewModel, trips: List<TripRow>) {
         InfoCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("${STATIONS[t.stations.first()].name} → ${STATIONS[t.stations.last()].name}", color = p.ink,
+                    Text("${t.line.id} · ${t.line.stations[t.stations.first()].name} → ${t.line.stations[t.stations.last()].name}", color = p.ink,
                         fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text("${fmt(t.firstMs, DAY_HM)}–${fmt(t.lastMs)} · ${t.stations.size} stazioni · ${(t.lastMs - t.firstMs) / 60_000} min · " +
                         "viaggio ${t.tripId.take(8)}", color = p.mute, fontSize = 12.sp)
@@ -353,7 +363,8 @@ private fun SegmentsList(segments: List<SegmentRow>) {
     if (segments.isEmpty()) Text("Nessun viaggio ancora.", color = p.mute)
     segments.forEach { g ->
         Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-            Text("${STATIONS[g.from].name} → ${STATIONS[g.to].name}", color = p.ink, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Text("${g.line.id} · ${g.line.stations[g.from].name} → ${g.line.stations[g.to].name}", color = p.ink, fontSize = 14.sp,
+                modifier = Modifier.weight(1f))
             Text("${g.avgS / 60}:${"%02d".format(g.avgS % 60)}  (${g.trips})", color = p.ink, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
         }
     }
@@ -382,7 +393,7 @@ private fun ConfirmDialog(text: String, onDismiss: () -> Unit, onConfirm: () -> 
     AlertDialog(
         onDismissRequest = onDismiss,
         text = { Text(text) },
-        confirmButton = { TextButton(onClick = { onDismiss(); onConfirm() }) { Text("Elimina", color = LocalPalette.current.lineA) } },
+        confirmButton = { TextButton(onClick = { onDismiss(); onConfirm() }) { Text("Elimina", color = LocalPalette.current.accent) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Annulla") } },
     )
 }

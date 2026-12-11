@@ -13,7 +13,7 @@ import java.time.format.DateTimeFormatter
 import kotlin.concurrent.thread
 
 /**
- * Widget per la schermata home: prossimi arrivi nella prima stazione preferita (o Termini).
+ * Widget per la schermata home: prossimi arrivi nella prima stazione preferita (o Termini della A).
  * Mostra orari e non minuti: Android aggiorna i widget al massimo ogni 30 minuti, e un orario resta
  * giusto anche fra un aggiornamento e l'altro. Mentre l'app è aperta viene aggiornato ogni minuto.
  */
@@ -41,18 +41,19 @@ class NextTrainsWidget : AppWidgetProvider() {
 
         private fun render(context: Context, manager: AppWidgetManager, ids: IntArray) {
             val settings = SettingsStore(context.getSharedPreferences("settings", 0)).load()
-            val station = settings.favorites.firstOrNull() ?: 11 // Termini
-            val schedule = readCachedSchedule(context.filesDir)
+            val ref = settings.favorites.firstOrNull() ?: StationRef(LINE_A, LINE_A.defaultStation)
+            val (line, station) = ref
+            val schedule = readCachedSchedule(context.filesDir)?.get(line)
             val model = ReportDb(context).use { DelayModel(it.recent()) }
             val now = ZonedDateTime.now(ROME)
 
             val views = RemoteViews(context.packageName, R.layout.widget_next_trains)
-            views.setTextViewText(R.id.widget_station, "Ⓐ ${STATIONS[station].name}")
-            val lines = Direction.entries.filterNot { isEndOfLine(station, it) }.map { dir ->
-                val delay = model.forDirection(dir, now.toInstant().toEpochMilli(), now.hour).medianS
+            views.setTextViewText(R.id.widget_station, "${line.id} · ${ref.name}")
+            val lines = Direction.entries.filterNot { line.isEndOfLine(station, it) }.map { dir ->
+                val delay = model.forDirection(line, dir, now.toInstant().toEpochMilli(), now.hour).medianS
                 val times = schedule?.nextArrivalTimes(station, dir, now, delay).orEmpty()
                     .joinToString("  ·  ") { Instant.ofEpochMilli(it).atZone(ROME).format(HH_MM) }
-                "${if (dir == Direction.TO_ANAGNINA) "↓" else "↑"} ${STATIONS[dir.terminus].name}   " +
+                "${if (dir == Direction.TO_END) "↓" else "↑"} ${line.terminusName(dir)}   " +
                     times.ifEmpty { "nessun treno" }
             }
             views.setTextViewText(R.id.widget_line1, lines.getOrElse(0) { "" })

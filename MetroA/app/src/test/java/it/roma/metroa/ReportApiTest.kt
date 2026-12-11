@@ -15,8 +15,8 @@ class ReportApiTest {
 
     @After fun stop() = server.shutdown()
 
-    private val report = Report("11111111-1111-1111-1111-111111111111", 1_790_000_000_000, 11,
-        Direction.TO_ANAGNINA, 120, ReportSource.ARRIVAL)
+    private val report = Report("11111111-1111-1111-1111-111111111111", 1_790_000_000_000, LINE_A, 11,
+        Direction.TO_END, 120, ReportSource.ARRIVAL)
 
     @Test fun uploadSendsReportWithKey() {
         server.enqueue(MockResponse().setResponseCode(201))
@@ -34,6 +34,15 @@ class ReportApiTest {
         assertEquals("ARRIVAL", body.getString("source"))
         assertEquals("device-1", body.getString("device_id"))
         assertFalse(body.has("trip_id")) // segnalazione normale: niente viaggio
+    }
+
+    @Test fun lineBUsesItsOwnNames() {
+        server.enqueue(MockResponse().setResponseCode(201))
+        api.upload(report.copy(line = LINE_B1, station = 18, direction = Direction.TO_START), "device-1")
+        val body = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("B1", body.getString("line"))
+        assertEquals(18, body.getInt("station"))
+        assertEquals("TO_LAURENTINA", body.getString("direction"))
     }
 
     @Test fun tripPassageSendsTripId() {
@@ -89,15 +98,23 @@ class ReportApiTest {
     @Test fun fetchParsesReportsAndSkipsInvalid() {
         server.enqueue(MockResponse().setBody("""[
             {"id":"a","seq":7,"time_ms":1790000000000,"station":3,"direction":"TO_BATTISTINI","offset_s":-60,"source":"MANUAL"},
-            {"id":"b","seq":9,"time_ms":1790000060000,"station":3,"direction":"SBAGLIATA","offset_s":0,"source":"MANUAL"}
+            {"id":"b","seq":9,"time_ms":1790000060000,"station":3,"direction":"SBAGLIATA","offset_s":0,"source":"MANUAL"},
+            {"id":"c","seq":8,"time_ms":1790000060000,"line":"B","station":21,"direction":"TO_REBIBBIA","offset_s":0,"source":"TRIP"},
+            {"id":"d","seq":6,"time_ms":1790000060000,"line":"C","station":1,"direction":"TO_PANTANO","offset_s":0,"source":"MANUAL"},
+            {"id":"e","seq":6,"time_ms":1790000060000,"line":"A","station":1,"direction":"TO_REBIBBIA","offset_s":0,"source":"MANUAL"}
         ]"""))
         val (reports, maxSeq) = api.fetch(afterSeq = 5, sinceMs = 1_000)
-        assertEquals(listOf(Report("a", 1_790_000_000_000, 3, Direction.TO_BATTISTINI, -60, ReportSource.MANUAL)), reports)
+        // Senza "line" è della A; linee sconosciute e direzioni di un'altra linea si saltano
+        assertEquals(listOf(
+            Report("a", 1_790_000_000_000, LINE_A, 3, Direction.TO_START, -60, ReportSource.MANUAL),
+            Report("c", 1_790_000_060_000, LINE_B, 21, Direction.TO_END, 0, ReportSource.TRIP),
+        ), reports)
         assertEquals(9L, maxSeq)
         val path = server.takeRequest().requestUrl!!
         assertEquals("gt.5", path.queryParameter("seq"))
         assertEquals("gte.1000", path.queryParameter("time_ms"))
         assertEquals("seq.asc", path.queryParameter("order"))
         assertFalse(path.queryParameter("select")!!.contains("device_id"))
+        assertTrue(path.queryParameter("select")!!.contains("line"))
     }
 }

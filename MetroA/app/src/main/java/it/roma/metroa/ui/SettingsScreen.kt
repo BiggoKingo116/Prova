@@ -18,19 +18,20 @@ import androidx.compose.ui.unit.sp
 import it.roma.metroa.*
 import kotlinx.coroutines.delay
 
-/** Tratto di linea usato nell'anteprima: Barberini → Manzoni. */
-private val PREVIEW_RANGE = 9..13
+/** Tratto di linea usato nell'anteprima: due stazioni prima e dopo Termini (sulla A da Barberini a Manzoni). */
+private fun previewRange(line: Line) = (line.defaultStation - 2)..(line.defaultStation + 2)
 private val PREVIEW_HEIGHT = 170.dp
 
 @Composable
 fun SettingsScreen(vm: MetroViewModel, state: UiState, s: AppSettings, onBack: () -> Unit) {
     val p = LocalPalette.current
     val set = vm::updateSettings
+    val line = s.line
 
     Column(Modifier.fillMaxSize().background(p.bg).windowInsetsPadding(WindowInsets.systemBars)) {
         Column(Modifier.padding(horizontal = 16.dp)) {
             TextButton(onClick = onBack, contentPadding = PaddingValues(0.dp), modifier = Modifier.padding(top = 12.dp)) {
-                Text("← Linea", color = p.lineA)
+                Text("← Linea", color = p.accent)
             }
             Text("Impostazioni", color = p.ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
         }
@@ -42,7 +43,7 @@ fun SettingsScreen(vm: MetroViewModel, state: UiState, s: AppSettings, onBack: (
             InfoCard(Modifier.padding(top = 8.dp)) {
                 Text("Anteprima", color = p.mute, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
                 Box(Modifier.fillMaxWidth().height(PREVIEW_HEIGHT).clipToBounds()) {
-                    Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true)) { Preview(s.forDisplay(state.powerSaving), state.segmentSeconds) }
+                    Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true)) { Preview(line, s.forDisplay(state.powerSaving), state.segmentSeconds) }
                 }
             }
 
@@ -55,7 +56,7 @@ fun SettingsScreen(vm: MetroViewModel, state: UiState, s: AppSettings, onBack: (
                         onValueChange = { v -> set { it.copy(stationSpacing = v.toInt()) } },
                         valueRange = AppSettings.MIN_SPACING.toFloat()..AppSettings.MAX_SPACING.toFloat(),
                         modifier = Modifier.weight(1f),
-                        colors = SliderDefaults.colors(thumbColor = p.lineA, activeTrackColor = p.lineA),
+                        colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent),
                     )
                     Text(
                         when {
@@ -68,10 +69,12 @@ fun SettingsScreen(vm: MetroViewModel, state: UiState, s: AppSettings, onBack: (
                 }
                 Toggle("Distanze reali", "Le tratte più lunghe da percorrere sono disegnate più lunghe",
                     s.proportionalSpacing) { v -> set { it.copy(proportionalSpacing = v) } }
-                Toggle("Capovolgi la linea", "Anagnina in alto, Battistini in basso", s.reversed) { v ->
+                Toggle("Capovolgi la linea",
+                    "${line.stations.last().name} in alto, ${line.stations.first().name} in basso (vale per tutte le linee)",
+                    s.reversed) { v ->
                     set { it.copy(reversed = v) }
                 }
-                Choice("Minuti accanto alle stazioni", NextTrainLabels.entries, s.nextTrainLabels, { it.label }) { v ->
+                Choice("Minuti accanto alle stazioni", NextTrainLabels.entries, s.nextTrainLabels, { it.label(line) }) { v ->
                     set { it.copy(nextTrainLabels = v) }
                 }
                 Toggle("Linea orizzontale col telefono girato", "Stazioni da sinistra a destra, nomi in diagonale",
@@ -87,11 +90,12 @@ fun SettingsScreen(vm: MetroViewModel, state: UiState, s: AppSettings, onBack: (
                 }
                 s.favorites.forEachIndexed { n, st ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("★  ${STATIONS[st].name}", color = p.ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        LineBadge(st.line, size = 22)
+                        Text(st.name, color = p.ink, fontSize = 16.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
                         if (n == 0) Text("widget", color = p.mute, fontSize = 12.sp)
                         // Portare in cima: diventa la stazione del widget
                         if (n > 0) TextButton(onClick = { set { it.copy(favorites = listOf(st) + (it.favorites - st)) } }) {
-                            Text("In cima", color = p.lineA)
+                            Text("In cima", color = p.accent)
                         }
                         TextButton(onClick = { set { it.toggleFavorite(st) } }) { Text("Togli", color = p.mute) }
                     }
@@ -136,7 +140,7 @@ fun SettingsScreen(vm: MetroViewModel, state: UiState, s: AppSettings, onBack: (
                 )
                 Text(
                     if (state.powerSaving) "🔋 Adesso è attivo" else "Adesso è spento",
-                    color = if (state.powerSaving) p.lineA else p.mute, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    color = if (state.powerSaving) p.accent else p.mute, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
@@ -157,13 +161,13 @@ fun SettingsScreen(vm: MetroViewModel, state: UiState, s: AppSettings, onBack: (
 
             OutlinedButton(
                 // Le stazioni preferite restano: sono una scelta, non un'impostazione di aspetto
-                onClick = { set { AppSettings(favorites = it.favorites) } },
-                enabled = s != AppSettings(favorites = s.favorites),
+                onClick = { set { it.reset() } },
+                enabled = s != s.reset(),
                 modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
                 shape = RoundedCornerShape(50),
             ) {
                 Text("Ripristina le impostazioni predefinite",
-                    color = if (s != AppSettings(favorites = s.favorites)) p.lineA else p.mute)
+                    color = if (s != s.reset()) p.accent else p.mute)
             }
         }
     }
@@ -171,21 +175,23 @@ fun SettingsScreen(vm: MetroViewModel, state: UiState, s: AppSettings, onBack: (
 
 /** Tratto di linea con treni simulati che si muovono come quelli veri, per vedere subito l'effetto delle scelte. */
 @Composable
-private fun Preview(s: AppSettings, segmentSeconds: FloatArray?) {
+private fun Preview(line: Line, s: AppSettings, segmentSeconds: FloatArray?) {
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }
-    val span = (PREVIEW_RANGE.last - PREVIEW_RANGE.first).toFloat()
-    // Un treno per senso che percorre il tratto in 20 secondi, e uno fermo a Repubblica per metà del tempo
+    val range = previewRange(line)
+    val span = (range.last - range.first).toFloat()
+    // Un treno per senso che percorre il tratto in 20 secondi, e uno fermo prima di Termini per metà del tempo
     val f = (tick % 20) / 20f
+    val stop = range.first + 1
     val trains = listOf(
-        Train("a${tick / 20}", PREVIEW_RANGE.first + span * f, Direction.TO_ANAGNINA),
-        Train("b${(tick + 10) / 20}", PREVIEW_RANGE.last - span * ((tick + 10) % 20) / 20f, Direction.TO_BATTISTINI),
-        Train("c", 10f, Direction.TO_ANAGNINA, stopped = true).takeIf { tick % 10 < 5 },
+        Train("a${tick / 20}", range.first + span * f, Direction.TO_END),
+        Train("b${(tick + 10) / 20}", range.last - span * ((tick + 10) % 20) / 20f, Direction.TO_START),
+        Train("c", stop.toFloat(), Direction.TO_END, stopped = true).takeIf { tick % 10 < 5 },
     ).filterNotNull()
     val next = Direction.entries.associateWith { d ->
-        List(STATIONS.size) { i -> if (i == 10 && d == Direction.TO_ANAGNINA) Arrival.AtStation else Arrival.InMinutes(1 + (i * 3 + tick / 20) % 7) }
+        List(line.stations.size) { i -> if (i == stop && d == Direction.TO_END) Arrival.AtStation else Arrival.InMinutes(1 + (i * 3 + tick / 20) % 7) }
     }
-    LineView(trains, s, segmentSeconds, selected = null, nearby = null, nextTrains = next, range = PREVIEW_RANGE) {}
+    LineView(line, trains, s, segmentSeconds, selected = null, nearby = null, nextTrains = next, range = range) {}
 }
 
 @Composable
@@ -204,7 +210,7 @@ private fun Toggle(title: String, subtitle: String, checked: Boolean, onChange: 
         }
         Switch(
             checked = checked, onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = p.lineA, checkedThumbColor = Color.White),
+            colors = SwitchDefaults.colors(checkedTrackColor = p.accent, checkedThumbColor = Color.White),
         )
     }
 }

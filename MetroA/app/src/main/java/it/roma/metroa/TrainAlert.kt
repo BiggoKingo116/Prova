@@ -15,7 +15,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
 /** Avviso impostato: suona a [alarmAtMs], qualche minuto prima dell'arrivo previsto [trainAtMs]. */
-data class TrainAlert(val station: Int, val direction: Direction, val trainAtMs: Long, val alarmAtMs: Long)
+data class TrainAlert(val line: Line, val station: Int, val direction: Direction, val trainAtMs: Long, val alarmAtMs: Long) {
+    val stationName: String get() = line.stations[station].name
+}
 
 private const val CHANNEL = "arrivi"
 private const val PREFS = "train_alert"
@@ -28,8 +30,9 @@ object TrainAlerts {
     fun current(context: Context): TrainAlert? {
         val p = context.getSharedPreferences(PREFS, 0)
         if (!p.contains("station")) return null
+        val line = lineById(p.getString("line", null))
         val a = TrainAlert(
-            p.getInt("station", 0), Direction.valueOf(p.getString("direction", Direction.TO_ANAGNINA.name)!!),
+            line, p.getInt("station", 0).coerceIn(line.indices), line.parseDirection(p.getString("direction", null)) ?: return null,
             p.getLong("trainAt", 0), p.getLong("alarmAt", 0),
         )
         // Un avviso già suonato (o il cui treno è passato) non è più "in corso"
@@ -38,7 +41,8 @@ object TrainAlerts {
 
     fun set(context: Context, alert: TrainAlert) {
         context.getSharedPreferences(PREFS, 0).edit()
-            .putInt("station", alert.station).putString("direction", alert.direction.name)
+            .putString("line", alert.line.id).putInt("station", alert.station)
+            .putString("direction", alert.line.wire(alert.direction))
             .putLong("trainAt", alert.trainAtMs).putLong("alarmAt", alert.alarmAtMs).apply()
         val am = context.getSystemService(AlarmManager::class.java)
         val pi = pendingIntent(context)
@@ -77,10 +81,10 @@ class TrainAlertReceiver : BroadcastReceiver() {
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(
-                if (minutes <= 0) "Il treno sta arrivando a ${STATIONS[a.station].name}"
-                else "Treno a ${STATIONS[a.station].name} tra $minutes min"
+                if (minutes <= 0) "Il treno sta arrivando a ${a.stationName}"
+                else "Treno a ${a.stationName} tra $minutes min"
             )
-            .setContentText("Direzione ${STATIONS[a.direction.terminus].name} · stima dall'orario e dalle segnalazioni")
+            .setContentText("${a.line.name}, direzione ${a.line.terminusName(a.direction)} · stima dall'orario e dalle segnalazioni")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setContentIntent(open)

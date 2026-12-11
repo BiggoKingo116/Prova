@@ -30,9 +30,9 @@ import it.roma.metroa.*
 
 /** Altezza della riga di una stazione (nome e zona toccabile), centrata sulla sua posizione. */
 private const val LABEL_H = 40f
-/** Centro orizzontale delle due colonne: verso Battistini e verso Anagnina. */
-private const val COL_BATTISTINI = 14f
-private const val COL_ANAGNINA = 42f
+/** Centro orizzontale delle due colonne: verso l'inizio della linea (Battistini) e verso la fine (Anagnina). */
+private const val COL_START = 14f
+private const val COL_END = 42f
 
 /**
  * La linea con le stazioni e i treni, disegnata secondo le [settings]: distanza fra le stazioni (fissa o
@@ -41,35 +41,36 @@ private const val COL_ANAGNINA = 42f
  */
 @Composable
 fun LineView(
+    line: Line,
     trains: List<Train>,
     settings: AppSettings,
     segmentSeconds: FloatArray?,
     selected: Int?,
     nearby: Int?,
     nextTrains: Map<Direction, List<Arrival?>>,
-    range: IntRange = 0..LAST,
+    range: IntRange = 0..line.last,
     /** Il treno su cui è l'utente ("sono sul treno"), evidenziato. */
     myTrainId: String? = null,
     onSelect: (Int) -> Unit,
 ) {
     val p = LocalPalette.current
-    val centers = remember(settings, segmentSeconds) { stationCenters(settings, segmentSeconds) }
+    val centers = remember(settings, segmentSeconds, line) { stationCenters(settings, segmentSeconds, line) }
     val top = range.minOf { centers[it] }
     val bottom = range.maxOf { centers[it] }
     val y = { c: Float -> (c - top + LABEL_H / 2).dp }
 
     Box(Modifier.fillMaxWidth().height((bottom - top + LABEL_H).dp)) {
         Canvas(Modifier.width(56.dp).fillMaxHeight()) {
-            for (x in listOf(COL_BATTISTINI, COL_ANAGNINA)) {
-                drawLine(p.lineSoft, Offset(x.dp.toPx(), y(top).toPx()), Offset(x.dp.toPx(), y(bottom).toPx()),
+            for (x in listOf(COL_START, COL_END)) {
+                drawLine(p.accentSoft, Offset(x.dp.toPx(), y(top).toPx()), Offset(x.dp.toPx(), y(bottom).toPx()),
                     4.dp.toPx(), StrokeCap.Round)
             }
         }
         for (i in range) {
-            val s = STATIONS[i]
-            val terminus = i == 0 || i == LAST
+            val s = line.stations[i]
+            val terminus = i == 0 || i == line.last
             val highlight = selected == i || nearby == i
-            val nameColor by animateColorAsState(if (highlight) p.lineA else p.ink, tween(250), label = "nome")
+            val nameColor by animateColorAsState(if (highlight) p.accent else p.ink, tween(250), label = "nome")
             Row(
                 Modifier.offset(y = y(centers[i]) - (LABEL_H / 2).dp).fillMaxWidth().height(LABEL_H.dp)
                     .clip(RoundedCornerShape(12.dp)).clickable { onSelect(i) },
@@ -77,22 +78,22 @@ fun LineView(
             ) {
                 Box(
                     Modifier.padding(start = 8.dp).size(40.dp, 12.dp).clip(RoundedCornerShape(6.dp))
-                        .background(if (terminus) p.lineA else p.surface)
-                        .border(2.dp, p.lineA, RoundedCornerShape(6.dp))
+                        .background(if (terminus) p.accent else p.surface)
+                        .border(2.dp, p.accent, RoundedCornerShape(6.dp))
                 )
                 Spacer(Modifier.width(24.dp))
                 Text(s.name, fontSize = 17.sp, color = nameColor, maxLines = 1,
                     fontWeight = if (terminus || highlight) FontWeight.SemiBold else FontWeight.Normal)
                 s.interchange?.let { Text("  $it", color = p.mute, fontSize = 12.sp, maxLines = 1) }
-                if (i in settings.favorites) Text("  ★", color = p.lineA, fontSize = 13.sp)
-                if (nearby == i) Text("  · sei qui", color = p.lineA, fontSize = 12.sp, maxLines = 1)
+                if (StationRef(line, i) in settings.favorites) Text("  ★", color = p.accent, fontSize = 13.sp)
+                if (nearby == i) Text("  · sei qui", color = p.accent, fontSize = 12.sp, maxLines = 1)
                 Spacer(Modifier.weight(1f))
-                NextTrainLabel(i, settings, nextTrains)
+                NextTrainLabel(line, i, settings, nextTrains)
             }
         }
         val lo = range.first.toFloat(); val hi = range.last.toFloat()
         trains.filter { it.position in lo..hi }.forEach { t ->
-            val col = if (t.direction == Direction.TO_BATTISTINI) COL_BATTISTINI else COL_ANAGNINA
+            val col = if (t.direction == Direction.TO_START) COL_START else COL_END
             key(t.id) { TrainMarker(t, along = y(yAt(centers, t.position)), across = col.dp, horizontal = false, settings, mine = t.id == myTrainId) }
         }
     }
@@ -100,16 +101,16 @@ fun LineView(
 
 /** Minuti al prossimo treno accanto al nome della stazione, secondo l'impostazione scelta. */
 @Composable
-private fun NextTrainLabel(station: Int, s: AppSettings, next: Map<Direction, List<Arrival?>>) {
+private fun NextTrainLabel(line: Line, station: Int, s: AppSettings, next: Map<Direction, List<Arrival?>>) {
     val p = LocalPalette.current
     val dirs = when (s.nextTrainLabels) {
         NextTrainLabels.NONE -> return
-        NextTrainLabels.TO_BATTISTINI -> listOf(Direction.TO_BATTISTINI)
-        NextTrainLabels.TO_ANAGNINA -> listOf(Direction.TO_ANAGNINA)
-        NextTrainLabels.BOTH -> listOf(Direction.TO_BATTISTINI, Direction.TO_ANAGNINA)
+        NextTrainLabels.TO_START -> listOf(Direction.TO_START)
+        NextTrainLabels.TO_END -> listOf(Direction.TO_END)
+        NextTrainLabels.BOTH -> listOf(Direction.TO_START, Direction.TO_END)
     }
     val parts = dirs.mapNotNull { d ->
-        if (isEndOfLine(station, d)) return@mapNotNull null
+        if (line.isEndOfLine(station, d)) return@mapNotNull null
         val a = next[d]?.getOrNull(station)
         val text = when (a) {
             null -> "–"
@@ -133,7 +134,7 @@ private fun TrainMarker(t: Train, along: Dp, across: Dp, horizontal: Boolean, s:
     val p = LocalPalette.current
     // Le posizioni arrivano ogni secondo: un'interpolazione lineare di un secondo dà un movimento continuo
     val pos by animateDpAsState(along, if (s.smoothMotion) tween(1000, easing = LinearEasing) else snap(), label = "pos")
-    val color by animateColorAsState(if (t.stopped) p.lineA else p.ink, tween(400), label = "colore")
+    val color by animateColorAsState(if (t.stopped) p.accent else p.ink, tween(400), label = "colore")
     val glyphColor by animateColorAsState(if (t.stopped) Color.White else p.bg, tween(400), label = "freccia")
     // Entrata: il treno compare crescendo invece che di colpo
     val appear = remember { Animatable(0f) }
@@ -165,7 +166,7 @@ private fun TrainMarker(t: Train, along: Dp, across: Dp, horizontal: Boolean, s:
             .clip(if (s.trainStyle == TrainStyle.DOT) CircleShape else RoundedCornerShape((minOf(w, h) / 2).dp))
             .background(color)
             // Il proprio treno: anello del colore della linea
-            .then(if (mine) Modifier.border(3.dp, p.lineA,
+            .then(if (mine) Modifier.border(3.dp, p.accent,
                 if (s.trainStyle == TrainStyle.DOT) CircleShape else RoundedCornerShape((minOf(w, h) / 2).dp)) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
@@ -175,9 +176,9 @@ private fun TrainMarker(t: Train, along: Dp, across: Dp, horizontal: Boolean, s:
 
 /** Margine prima della prima stazione e dopo l'ultima nella linea orizzontale. */
 private const val H_PAD = 24f
-/** Righe dei due binari nella linea orizzontale: in alto verso Battistini, in basso verso Anagnina. */
-private const val ROW_BATTISTINI = 18f
-private const val ROW_ANAGNINA = 46f
+/** Righe dei due binari nella linea orizzontale: in alto verso l'inizio della linea, in basso verso la fine. */
+private const val ROW_START = 18f
+private const val ROW_END = 46f
 
 /**
  * La linea in orizzontale, per il telefono girato: stazioni da sinistra a destra (o al contrario se la
@@ -185,37 +186,37 @@ private const val ROW_ANAGNINA = 46f
  */
 @Composable
 fun HorizontalLineView(
-    trains: List<Train>, settings: AppSettings, segmentSeconds: FloatArray?,
+    line: Line, trains: List<Train>, settings: AppSettings, segmentSeconds: FloatArray?,
     selected: Int?, nearby: Int?, myTrainId: String? = null, onSelect: (Int) -> Unit,
 ) {
     val p = LocalPalette.current
-    val centers = remember(settings, segmentSeconds) { stationCenters(settings, segmentSeconds) }
+    val centers = remember(settings, segmentSeconds, line) { stationCenters(settings, segmentSeconds, line) }
     val span = centers.max()
     val x = { c: Float -> (c + H_PAD).dp }
     Box(Modifier.horizontalScroll(rememberScrollState())) {
         Box(Modifier.width((span + 2 * H_PAD + 120).dp).height(190.dp)) {
             Canvas(Modifier.fillMaxSize()) {
-                for (row in listOf(ROW_BATTISTINI, ROW_ANAGNINA)) {
-                    drawLine(p.lineSoft, Offset(x(0f).toPx(), row.dp.toPx()), Offset(x(span).toPx(), row.dp.toPx()),
+                for (row in listOf(ROW_START, ROW_END)) {
+                    drawLine(p.accentSoft, Offset(x(0f).toPx(), row.dp.toPx()), Offset(x(span).toPx(), row.dp.toPx()),
                         4.dp.toPx(), StrokeCap.Round)
                 }
             }
-            for (i in STATIONS.indices) {
-                val terminus = i == 0 || i == LAST
+            for (i in line.indices) {
+                val terminus = i == 0 || i == line.last
                 val highlight = selected == i || nearby == i
-                val nameColor by animateColorAsState(if (highlight) p.lineA else p.ink, tween(250), label = "nome")
+                val nameColor by animateColorAsState(if (highlight) p.accent else p.ink, tween(250), label = "nome")
                 // Zona toccabile della stazione: la sua colonna sopra i binari
                 Box(
                     Modifier.offset(x = x(centers[i]) - 16.dp).size(32.dp, 64.dp)
                         .clip(RoundedCornerShape(10.dp)).clickable { onSelect(i) }
                 )
                 Box(
-                    Modifier.offset(x = x(centers[i]) - 6.dp, y = (ROW_BATTISTINI - 10).dp).size(12.dp, 48.dp)
-                        .clip(RoundedCornerShape(6.dp)).background(if (terminus) p.lineA else p.surface)
-                        .border(2.dp, p.lineA, RoundedCornerShape(6.dp))
+                    Modifier.offset(x = x(centers[i]) - 6.dp, y = (ROW_START - 10).dp).size(12.dp, 48.dp)
+                        .clip(RoundedCornerShape(6.dp)).background(if (terminus) p.accent else p.surface)
+                        .border(2.dp, p.accent, RoundedCornerShape(6.dp))
                 )
                 Text(
-                    STATIONS[i].name + if (i in settings.favorites) " ★" else "",
+                    line.stations[i].name + if (StationRef(line, i) in settings.favorites) " ★" else "",
                     color = nameColor, fontSize = 13.sp, maxLines = 1, softWrap = false,
                     fontWeight = if (terminus || highlight) FontWeight.SemiBold else FontWeight.Normal,
                     modifier = Modifier.offset(x = x(centers[i]) - 2.dp, y = 66.dp)
@@ -224,7 +225,7 @@ fun HorizontalLineView(
                 )
             }
             trains.forEach { t ->
-                val row = if (t.direction == Direction.TO_BATTISTINI) ROW_BATTISTINI else ROW_ANAGNINA
+                val row = if (t.direction == Direction.TO_START) ROW_START else ROW_END
                 key(t.id) { TrainMarker(t, along = x(yAt(centers, t.position)), across = row.dp, horizontal = true, settings, mine = t.id == myTrainId) }
             }
         }

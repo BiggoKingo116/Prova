@@ -1,6 +1,8 @@
-# Metro A – Roma (Android)
+# Metro A e B – Roma (Android)
 
-App minimale che mostra i treni della linea A sui due binari, con i prossimi arrivi per stazione.
+App che mostra i treni della metro di Roma sui due binari, con i prossimi arrivi per stazione. Linee:
+**A** (Battistini–Anagnina), **B** (Laurentina–Rebibbia) e **B1** (Laurentina–Jonio). Si cambia linea dai
+pulsanti sotto il titolo; l'app prende il colore della linea e la ricorda alla prossima apertura.
 
 ## Come compilarla
 1. Installa Android Studio (gratuito).
@@ -19,18 +21,23 @@ Da riga di comando (serve l'Android SDK, con `ANDROID_HOME` impostato o `sdk.dir
 ## Da dove arrivano i dati
 Il feed GTFS-Realtime di Roma Mobilità non trasmette la metropolitana (né posizioni né arrivi previsti),
 quindi l'app usa l'**orario programmato**: al primo avvio scarica il GTFS statico di Roma Servizi per la Mobilità
-(dati ATAC, licenza CC-BY 3.0, ~48 MB), estrae solo le corse della Metro A (route_id `MEA`) e le salva
-sul telefono (poche centinaia di KB). L'orario viene riscaricato ogni 7 giorni, o prima se non copre più la data di oggi.
+(dati ATAC, licenza CC-BY 3.0, ~60 MB), estrae solo le corse della metro (route_id `MEA`, `MEB`, `MEB1`) e le salva
+sul telefono (circa un MB). L'orario viene riscaricato ogni 7 giorni, o prima se non copre più la data di oggi.
 
 Posizioni dei treni e minuti di attesa sono calcolati dall'orario e corretti con le segnalazioni degli utenti.
-I treni fermi in banchina sono in rosso; il pannello della stazione usa le stesse soglie ("In stazione",
+I treni fermi in banchina sono del colore della linea; il pannello della stazione usa le stesse soglie ("In stazione",
 "In arrivo", "N min"), quindi linea e pannello dicono sempre la stessa cosa.
+
+### B e B1
+B e B1 hanno in comune il tratto Laurentina–Bologna. Su quel tratto ogni linea mostra i propri treni e, verso
+Laurentina, anche quelli dell'altra diramazione, perché vanno bene a tutti: guardando la B si vedono comparire a
+Bologna i treni che arrivano da Jonio. Verso Rebibbia (o verso Jonio) si vedono solo i treni che ci vanno davvero.
 
 ## Impostazioni
 Dall'icona ⚙ in alto, con un'anteprima dal vivo di un tratto di linea:
 - **Linea**: distanza fra le stazioni (da compatta a larga); "distanze reali", con ogni tratta lunga in
   proporzione al tempo medio di viaggio dall'orario (da ~50 s Repubblica–Termini a ~165 s Cinecittà–Anagnina);
-  linea capovolta (Anagnina in alto); minuti al prossimo treno accanto a ogni stazione, per una o due direzioni.
+  linea capovolta (ultima stazione in alto, per tutte le linee); minuti al prossimo treno accanto a ogni stazione, per una o due direzioni.
 - **Treni**: forma (freccia, pallino, vagone), dimensione, movimento fluido o a scatti, treni fermi che pulsano.
 - **Generale**: tema chiaro/scuro/di sistema, schermo sempre acceso, uso della posizione.
 - **Linea orizzontale** col telefono girato (disattivabile).
@@ -43,9 +50,9 @@ durante "Sono sul treno"), sincronizzazione col server ogni 3 minuti, widget agg
 Le scelte di aspetto (movimento fluido, treni che pulsano) restano salvate e tornano quando il risparmio si spegne.
 
 ## Stazioni preferite, widget e avvisi
-- **Preferite**: ☆ nel pannello di una stazione; compaiono in cima con il prossimo treno per direzione e
-  si gestiscono (ordine, rimozione) dalle impostazioni.
-- **Widget** per la schermata home: prossimi arrivi della prima preferita (o Termini) come orari, perché
+- **Preferite**: ☆ nel pannello di una stazione, anche di linee diverse; compaiono in cima con il simbolo della
+  linea e il prossimo treno per direzione, e si gestiscono (ordine, rimozione) dalle impostazioni.
+- **Widget** per la schermata home: prossimi arrivi della prima preferita (o Termini della A) come orari, perché
   Android aggiorna i widget al massimo ogni 30 minuti; mentre l'app è aperta si aggiorna ogni minuto.
 - **Avviso "il treno sta arrivando"**: 🔔 nel pannello di una stazione imposta una notifica 1, 2, 3 o 5 minuti
   prima del prossimo treno (serve il permesso per le notifiche). Il momento è calcolato quando lo si imposta.
@@ -53,7 +60,7 @@ Le scelte di aspetto (movimento fluido, treni che pulsano) restano salvate e tor
 ## "Sono sul treno"
 Si sceglie la stazione di salita (quella vicina è già proposta) e la direzione. L'app riconosce la corsa
 programmata e, finché il viaggio è in corso, segue la posizione anche a schermo spento (servizio con
-notifica fissa): quando il telefono è entro ~120 m da una delle prossime 3 stazioni, la registra. Sottoterra
+notifica fissa): quando il telefono è vicino a una delle prossime 3 stazioni, la registra. Sottoterra
 il segnale può mancare: la notifica e il riquadro hanno "Siamo a …" per segnarla a mano. Al capolinea o con
 "Sono sceso" il viaggio si chiude e mostra quanto ci ha messo il treno, tratto per tratto, rispetto all'orario.
 
@@ -83,9 +90,11 @@ sbagliata viene smentita in fretta.
 15 minuti (e più di quelle che dicono il contrario) compare "Possibili problemi" in cima.
 
 **Stazione vicina**: con il permesso di localizzazione (meglio "precisa": quella approssimativa sbaglia di
-1–3 km) l'app segue la posizione finché è aperta, da GPS, rete e "fused", tenendo la più precisa. Entro 500 m
-mostra "Sei a …" con i prossimi treni, la segna sulla linea e la propone in Segnala; più lontano indica la
-stazione più vicina e la distanza. Avvisa se la localizzazione è spenta. La posizione non viene mai inviata.
+1–3 km) l'app segue la posizione finché è aperta, da GPS, rete e "fused", tenendo la più precisa. Entro 350 m
+(e con un errore sotto i 250 m) mostra "Sei a …" con i prossimi treni, la segna sulla linea e la propone in
+Segnala; più lontano indica la stazione più vicina e la distanza. Cerca fra tutte le linee: se la stazione è su
+un'altra linea lo dice, e toccandola si passa a quella. Avvisa se la localizzazione è spenta. Per "sei a" la
+posizione resta sul telefono; viene inviata solo il percorso GPS dei viaggi, e solo a chi l'ha attivato.
 
 Le segnalazioni vanno in un database online condiviso (Supabase) e sono salvate anche sul telefono, che le
 invia appena c'è rete. Per la stima del ritardo di una direzione l'app usa, in ordine:
@@ -98,7 +107,7 @@ invia appena c'è rete. Per la stima del ritardo di una direzione l'app usa, in 
 2. SQL Editor → incolla il contenuto di `supabase/schema.sql` → Run (va rieseguito quando lo script cambia:
    aggiorna il database senza perdere dati). Crea la tabella `reports` con i controlli:
    valori nei limiti, niente modifiche o cancellazioni, al massimo una segnalazione ogni 30 s per stazione e
-   direzione e 30 all'ora per telefono.
+   direzione e 60 all'ora per telefono.
 3. Project Settings → API: copia "Project URL" e la chiave "anon public" in `local.properties`:
    ```
    metroa.supabaseUrl=https://xxxx.supabase.co
@@ -109,6 +118,11 @@ invia appena c'è rete. Per la stima del ritardo di una direzione l'app usa, in 
 Se il server rifiuta una segnalazione (per esempio una seconda sulla stessa stazione e direzione entro 30 s)
 l'app lo dice con il motivo e non la conta nelle stime; quelle doppie vengono fermate già prima dell'invio.
 
+**Con la linea B lo script è cambiato: va rieseguito.** Aggiunge la colonna `line` (A, B, B1) a `reports` e
+`train_numbers`; le segnalazioni già presenti diventano della A, e la versione precedente dell'app continua a
+funzionare. Ogni linea ha i suoi nomi delle direzioni (`TO_BATTISTINI`/`TO_ANAGNINA`, `TO_LAURENTINA`/`TO_REBIBBIA`,
+`TO_LAURENTINA`/`TO_JONIO`) e le stazioni sono numerate da 0 lungo la linea (B e B1: 0–14 è Laurentina–Bologna).
+
 Le segnalazioni cancellate dalla dashboard (Table Editor → reports) spariscono anche dai telefoni: ogni
 10 minuti l'app confronta la sua copia con il server.
 
@@ -118,7 +132,7 @@ Senza configurazione l'app funziona lo stesso e tiene le segnalazioni solo sul t
 ## MetroA Dev (app sviluppatore)
 Si entra con un account Supabase; solo chi è nella tabella `developers` può usarla. Ha tre schede:
 - **Treni**: numero del convoglio (la matricola scritta sul treno) associato alla corsa dell'orario vista in una
-  stazione ("treno delle 10:55 da Battistini"), con nota facoltativa; elenco dei numeri registrati e quante volte
+  stazione di qualsiasi linea ("treno delle 10:55 da Battistini"), con nota facoltativa; elenco dei numeri registrati e quante volte
   è stato visto ogni convoglio. I numeri restano nell'app sviluppatore (tabella `train_numbers`).
 - **GPS**: diagnostica dal vivo. Fonti attive, ultima posizione (fonte, precisione, età), stazione riconosciuta e
   perché ("troppo vaga", "troppo lontana"), le tre stazioni più vicine, e l'elenco delle posizioni usate o scartate.
@@ -138,5 +152,5 @@ Il codice sviluppatore è in `app/src/dev` ed entra solo nell'APK Dev.
    nessuno si crea un account da solo (anche se lo facesse, senza la riga in `developers` non vedrebbe niente).
 
 ## Test
-`./gradlew testUserDebugUnitTest testDevDebugUnitTest` prova il parser su un GTFS di esempio, il calcolo di posizioni e arrivi e il client del server. Con
+`./gradlew testUserDebugUnitTest testDevDebugUnitTest` prova il parser su un GTFS di esempio (anche il tratto comune di B e B1), il calcolo di posizioni e arrivi e il client del server. Con
 `METROA_GTFS_ZIP=/percorso/rome_static_gtfs.zip` verifica anche il file reale.

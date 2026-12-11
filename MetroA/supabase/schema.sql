@@ -7,7 +7,7 @@ create table if not exists public.reports (
     seq        bigint generated always as identity unique, -- ordine di arrivo, per scaricare solo le novità
     time_ms    bigint   not null,                         -- quando è stata fatta la segnalazione (ms epoch)
     station    smallint not null check (station between 0 and 26),
-    direction  text     not null check (direction in ('TO_BATTISTINI', 'TO_ANAGNINA')),
+    direction  text     not null,                         -- verso quale capolinea: vedi reports_line_check
     offset_s   integer  not null check (offset_s between -900 and 900), -- + in ritardo, - in anticipo
     source     text     not null,
     device_id  uuid     not null,                         -- anonimo, solo per limitare lo spam; non leggibile
@@ -16,6 +16,18 @@ create table if not exists public.reports (
 
 -- Viaggi "sono sul treno": tutte le stazioni passate in un viaggio hanno lo stesso trip_id
 alter table public.reports add column if not exists trip_id uuid;
+
+-- Linee: A, B (Laurentina–Rebibbia) e B1 (Laurentina–Jonio). Le segnalazioni di prima della B sono della A.
+-- Stazioni numerate da 0 (il capolinea Battistini o Laurentina) all'ultima; B e B1 hanno in comune 0–14
+-- (Laurentina–Bologna). Ogni linea ha i suoi nomi delle direzioni.
+alter table public.reports add column if not exists line text not null default 'A';
+alter table public.reports drop constraint if exists reports_direction_check;
+alter table public.reports drop constraint if exists reports_line_check;
+alter table public.reports add constraint reports_line_check check (
+       (line = 'A'  and station between 0 and 26 and direction in ('TO_BATTISTINI', 'TO_ANAGNINA'))
+    or (line = 'B'  and station between 0 and 21 and direction in ('TO_LAURENTINA', 'TO_REBIBBIA'))
+    or (line = 'B1' and station between 0 and 18 and direction in ('TO_LAURENTINA', 'TO_JONIO'))
+);
 
 -- ARRIVAL: "treno arrivato adesso"; MANUAL: scelta a mano; CONFIRM/DENY: conferma o smentita con un tocco;
 -- TRIP: stazione passata durante un viaggio (solo stazione e ora; il percorso GPS, se scelto, va in trip_points)
@@ -37,7 +49,7 @@ begin
     end if;
     if exists (
         select 1 from public.reports
-        where device_id = new.device_id and station = new.station and direction = new.direction
+        where device_id = new.device_id and line = new.line and station = new.station and direction = new.direction
           and created_at > now() - interval '30 seconds'
     ) then
         raise exception 'segnalazione doppia';
@@ -63,16 +75,16 @@ drop policy if exists "aggiungere" on public.reports;
 create policy "aggiungere" on public.reports for insert to anon with check (true);
 
 revoke all on public.reports from anon;
-grant insert (id, time_ms, station, direction, offset_s, source, device_id, trip_id) on public.reports to anon;
+grant insert (id, time_ms, line, station, direction, offset_s, source, device_id, trip_id) on public.reports to anon;
 -- device_id resta escluso dalla lettura
-grant select (id, seq, time_ms, station, direction, offset_s, source, created_at, trip_id) on public.reports to anon;
+grant select (id, seq, time_ms, line, station, direction, offset_s, source, created_at, trip_id) on public.reports to anon;
 
 -- Tempo reale di ogni tratto di ogni viaggio: da una stazione registrata alla successiva dello stesso viaggio.
--- Stazioni numerate da 0 (Battistini) a 26 (Anagnina).
+-- (line è in fondo perché una vista già creata può solo aggiungere colonne alla fine.)
 create or replace view public.trip_segments with (security_invoker = true) as
-select trip_id, direction, from_station, to_station, seconds, time_ms
+select trip_id, direction, from_station, to_station, seconds, time_ms, line
 from (
-    select trip_id, direction,
+    select trip_id, direction, line,
            lag(station) over w as from_station, station as to_station,
            (time_ms - lag(time_ms) over w) / 1000 as seconds, time_ms
     from public.reports
@@ -84,12 +96,12 @@ where from_station is not null;
 -- Media per tratta negli ultimi 60 giorni (solo tratte fra stazioni vicine, senza valori assurdi)
 create or replace view public.segment_times with (security_invoker = true) as
 select direction, from_station, to_station,
-       round(avg(seconds))::int as avg_seconds, count(*) as trips
+       round(avg(seconds))::int as avg_seconds, count(*) as trips, line
 from public.trip_segments
 where abs(to_station - from_station) = 1
   and seconds between 20 and 600
   and time_ms > (extract(epoch from now()) * 1000)::bigint - 60::bigint * 24 * 3600 * 1000
-group by direction, from_station, to_station;
+group by line, direction, from_station, to_station;
 
 grant select on public.trip_segments, public.segment_times to anon;
 
@@ -178,13 +190,21 @@ create table if not exists public.train_numbers (
     id              uuid primary key default gen_random_uuid(),
     time_ms         bigint   not null,                         -- quando è stato visto
     station         smallint not null check (station between 0 and 26),
-    direction       text     not null check (direction in ('TO_BATTISTINI', 'TO_ANAGNINA')),
+    direction       text     not null,
     train_number    text     not null check (train_number ~ '^[A-Za-z0-9-]{1,12}$'),
     scheduled_trip  text,                                      -- id della corsa nel GTFS, se riconosciuta
     scheduled_label text check (char_length(scheduled_label) <= 80), -- es. "treno delle 10:55 da Battistini"
     note            text check (char_length(note) <= 200),
     created_by      uuid     not null default auth.uid(),
     created_at      timestamptz not null default now()
+);
+alter table public.train_numbers add column if not exists line text not null default 'A';
+alter table public.train_numbers drop constraint if exists train_numbers_direction_check;
+alter table public.train_numbers drop constraint if exists train_numbers_line_check;
+alter table public.train_numbers add constraint train_numbers_line_check check (
+       (line = 'A'  and station between 0 and 26 and direction in ('TO_BATTISTINI', 'TO_ANAGNINA'))
+    or (line = 'B'  and station between 0 and 21 and direction in ('TO_LAURENTINA', 'TO_REBIBBIA'))
+    or (line = 'B1' and station between 0 and 18 and direction in ('TO_LAURENTINA', 'TO_JONIO'))
 );
 create index if not exists train_numbers_time on public.train_numbers (time_ms);
 create index if not exists train_numbers_number on public.train_numbers (train_number);

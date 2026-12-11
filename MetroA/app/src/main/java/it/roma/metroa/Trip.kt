@@ -6,11 +6,12 @@ import kotlin.math.abs
 data class TripPassage(val station: Int, val timeMs: Long, val manual: Boolean)
 
 /**
- * Viaggio "sono sul treno": l'utente è salito in [boardStation] verso [direction]. [match] è la corsa
+ * Viaggio "sono sul treno": l'utente è salito sulla [line] in [boardStation] verso [direction]. [match] è la corsa
  * programmata riconosciuta, per confrontare i passaggi con l'orario. [endMs] non nullo: viaggio concluso.
  */
 data class TripState(
     val id: String,
+    val line: Line,
     val direction: Direction,
     val boardStation: Int,
     val startMs: Long,
@@ -26,7 +27,7 @@ data class TripState(
     val lastStation: Int get() = passages.lastOrNull()?.station ?: boardStation
 
     /** La prossima stazione, o null se il treno è al capolinea. */
-    val nextStation: Int? get() = (lastStation + direction.step).takeIf { it in STATIONS.indices }
+    val nextStation: Int? get() = (lastStation + direction.step).takeIf { it in line.indices }
 
     /** Secondi di ritardo (positivi) o anticipo (negativi) del passaggio in [station] a [timeMs] rispetto all'orario. */
     fun offsetAt(station: Int, timeMs: Long): Int? =
@@ -38,9 +39,6 @@ data class TripState(
     /** Scarto all'ultima stazione registrata: la situazione del treno adesso. */
     val currentOffsetS: Int? get() = passages.lastOrNull()?.let { offsetAt(it.station, it.timeMs) }
 }
-
-/** +1 verso Anagnina (indici crescenti), -1 verso Battistini. */
-val Direction.step: Int get() = if (this == Direction.TO_ANAGNINA) 1 else -1
 
 /** Posizioni meno precise di così (tipico sottoterra con la sola rete) non bastano a dire in che stazione si è. */
 private const val MAX_ACCURACY_M = 250f
@@ -64,8 +62,8 @@ fun detectPassage(trip: TripState, lat: Double, lon: Double, accuracyM: Float, t
     return (1..LOOK_AHEAD)
         .filter { k -> elapsed >= MIN_GAP_MS + (k - 1) * PER_SKIPPED_STATION_MS }
         .map { k -> trip.lastStation + k * trip.direction.step }
-        .filter { it in STATIONS.indices }
-        .map { it to distanceToStation(lat, lon, it) }
+        .filter { it in trip.line.indices }
+        .map { it to trip.line.distanceTo(lat, lon, it) }
         .filter { it.second <= radius }
         .minByOrNull { it.second }?.first
 }

@@ -7,11 +7,14 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import it.roma.metroa.LINE_A
+import it.roma.metroa.Line
 import it.roma.metroa.ThemeMode
 
 data class Palette(
     val bg: Color, val ink: Color, val mute: Color, val rule: Color,
-    val lineA: Color, val lineSoft: Color, val surface: Color,
+    /** Colore della linea mostrata, e una sua versione tenue per i fondi. */
+    val accent: Color, val accentSoft: Color, val surface: Color,
 )
 
 private val Light = Palette(
@@ -25,18 +28,20 @@ private val Dark = Palette(
 
 val LocalPalette = staticCompositionLocalOf { Light }
 
+/** Tema chiaro o scuro, col colore della [line]: rosso per la A, blu per la B. */
 @Composable
-fun MetroTheme(mode: ThemeMode = ThemeMode.SYSTEM, content: @Composable () -> Unit) {
+fun MetroTheme(mode: ThemeMode = ThemeMode.SYSTEM, line: Line = LINE_A, content: @Composable () -> Unit) {
     val dark = when (mode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    val p = if (dark) Dark else Light
+    val p = if (dark) Dark.copy(accent = Color(line.colorDark), accentSoft = Color(line.softDark))
+        else Light.copy(accent = Color(line.color), accentSoft = Color(line.soft))
     val scheme = if (dark)
-        darkColorScheme(background = p.bg, surface = p.surface, primary = p.lineA, onBackground = p.ink, onSurface = p.ink)
+        darkColorScheme(background = p.bg, surface = p.surface, primary = p.accent, onBackground = p.ink, onSurface = p.ink)
     else
-        lightColorScheme(background = p.bg, surface = p.surface, primary = p.lineA, onBackground = p.ink, onSurface = p.ink)
+        lightColorScheme(background = p.bg, surface = p.surface, primary = p.accent, onBackground = p.ink, onSurface = p.ink)
     androidx.compose.runtime.CompositionLocalProvider(LocalPalette provides p) {
         MaterialTheme(colorScheme = scheme, content = content)
     }

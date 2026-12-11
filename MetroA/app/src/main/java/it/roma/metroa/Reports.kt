@@ -15,12 +15,13 @@ import kotlin.math.abs
 enum class ReportSource { ARRIVAL, MANUAL, CONFIRM, DENY, TRIP }
 
 /**
- * Segnalazione di un utente: in [station], verso [direction], i treni erano [offsetS] secondi
+ * Segnalazione di un utente: sulla [line], in [station], verso [direction], i treni erano [offsetS] secondi
  * rispetto all'orario (positivo = in ritardo, negativo = in anticipo).
  */
 data class Report(
     val id: String,
     val timeMs: Long,
+    val line: Line,
     val station: Int,
     val direction: Direction,
     val offsetS: Int,
@@ -55,8 +56,8 @@ sealed interface ReportOutcome {
 /** Dal server: al massimo una segnalazione ogni 30 secondi per telefono, stazione e direzione. */
 const val SAME_STATION_GAP_MS = 30_000L
 
-/** Possibile guasto: in [direction] almeno [count] segnalazioni di ritardo forte negli ultimi 15 minuti. */
-data class Alert(val direction: Direction, val count: Int, val medianS: Int, val stations: List<Int>)
+/** Possibile guasto: sulla [line] in [direction] almeno [count] segnalazioni di ritardo forte negli ultimi 15 minuti. */
+data class Alert(val line: Line, val direction: Direction, val count: Int, val medianS: Int, val stations: List<Int>)
 
 private const val ALERT_WINDOW_MS = 15 * 60 * 1000L
 /** Oltre 5 minuti di ritardo non è più normale variabilità. */
@@ -68,8 +69,8 @@ class DelayModel(val reports: List<Report>) {
      * Ritardo della direzione adesso. Prima le segnalazioni recenti (un guasto o un rallentamento
      * di oggi contano più della media), poi lo storico nella stessa fascia oraria, poi tutto lo storico.
      */
-    fun forDirection(dir: Direction, nowMs: Long, hour: Int): DelayEstimate {
-        val mine = reports.filter { it.direction == dir && it.timeMs <= nowMs }
+    fun forDirection(line: Line, dir: Direction, nowMs: Long, hour: Int): DelayEstimate {
+        val mine = reports.filter { it.line == line && it.direction == dir && it.timeMs <= nowMs }
         val live = mine.filter { nowMs - it.timeMs <= LIVE_WINDOW_MS }
         if (live.size >= MIN_LIVE) return estimate(live, live = true)
         val sameHour = mine.filter { nearHour(it.hour, hour) }
@@ -78,19 +79,20 @@ class DelayModel(val reports: List<Report>) {
         return NO_DATA
     }
 
-    fun recent(nowMs: Long): List<Report> = reports.filter { it.timeMs <= nowMs && nowMs - it.timeMs <= LIVE_WINDOW_MS }
+    fun recent(line: Line, nowMs: Long): List<Report> =
+        reports.filter { it.line == line && it.timeMs <= nowMs && nowMs - it.timeMs <= LIVE_WINDOW_MS }
 
     /**
      * Avviso guasti per direzione: almeno 3 segnalazioni con più di 5 minuti di ritardo negli ultimi
      * 15 minuti, e più di quelle che dicono il contrario (in orario o smentite) nello stesso periodo.
      */
-    fun alerts(nowMs: Long): List<Alert> = Direction.entries.mapNotNull { dir ->
-        val window = reports.filter { it.direction == dir && it.timeMs <= nowMs && nowMs - it.timeMs <= ALERT_WINDOW_MS }
+    fun alerts(line: Line, nowMs: Long): List<Alert> = Direction.entries.mapNotNull { dir ->
+        val window = reports.filter { it.line == line && it.direction == dir && it.timeMs <= nowMs && nowMs - it.timeMs <= ALERT_WINDOW_MS }
         val late = window.filter { it.offsetS >= ALERT_MIN_DELAY_S }
         val against = window.count { it.offsetS < 120 }
         if (late.size < ALERT_MIN_REPORTS || against >= late.size) return@mapNotNull null
         val sorted = late.map { it.offsetS }.sorted()
-        Alert(dir, late.size, sorted[sorted.size / 2], late.map { it.station }.distinct().sorted())
+        Alert(line, dir, late.size, sorted[sorted.size / 2], late.map { it.station }.distinct().sorted())
     }
 
     private fun estimate(g: List<Report>, live: Boolean): DelayEstimate {
@@ -139,12 +141,12 @@ private const val REJECTED = 2
 /** Un punto GPS di un viaggio, condiviso solo se l'utente l'ha scelto. */
 data class TrackPoint(val id: String, val tripId: String, val timeMs: Long, val lat: Double, val lon: Double, val accuracyM: Float)
 
-class ReportDb(context: Context) : SQLiteOpenHelper(context, "reports.db", null, 3) {
+class ReportDb(context: Context) : SQLiteOpenHelper(context, "reports.db", null, 4) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE report (id TEXT PRIMARY KEY, time_ms INTEGER NOT NULL, station INTEGER NOT NULL, " +
                 "direction TEXT NOT NULL, offset_s INTEGER NOT NULL, source TEXT NOT NULL, uploaded INTEGER NOT NULL, " +
-                "trip_id TEXT)"
+                "trip_id TEXT, line TEXT NOT NULL DEFAULT 'A')"
         )
         db.execSQL("CREATE INDEX report_time ON report(time_ms)")
         createTrackTable(db)
@@ -153,6 +155,8 @@ class ReportDb(context: Context) : SQLiteOpenHelper(context, "reports.db", null,
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) db.execSQL("ALTER TABLE report ADD COLUMN trip_id TEXT")
         if (oldVersion < 3) createTrackTable(db)
+        // Prima c'era solo la linea A, e le direzioni avevano già i nomi della A
+        if (oldVersion < 4) db.execSQL("ALTER TABLE report ADD COLUMN line TEXT NOT NULL DEFAULT 'A'")
     }
 
     private fun createTrackTable(db: SQLiteDatabase) {
@@ -195,7 +199,7 @@ class ReportDb(context: Context) : SQLiteOpenHelper(context, "reports.db", null,
             for (r in reports) {
                 db.insertWithOnConflict("report", null, ContentValues().apply {
                     put("id", r.id); put("time_ms", r.timeMs); put("station", r.station)
-                    put("direction", r.direction.name); put("offset_s", r.offsetS)
+                    put("line", r.line.id); put("direction", r.line.wire(r.direction)); put("offset_s", r.offsetS)
                     put("source", r.source.name); put("uploaded", if (uploaded) UPLOADED else PENDING); put("trip_id", r.tripId)
                 }, if (uploaded) SQLiteDatabase.CONFLICT_REPLACE else SQLiteDatabase.CONFLICT_IGNORE)
             }
@@ -240,12 +244,16 @@ class ReportDb(context: Context) : SQLiteOpenHelper(context, "reports.db", null,
 
     private fun query(where: String, vararg args: String): List<Report> =
         readableDatabase.rawQuery(
-            "SELECT id, time_ms, station, direction, offset_s, source, trip_id FROM report WHERE $where ORDER BY time_ms",
+            "SELECT id, time_ms, station, direction, offset_s, source, trip_id, line FROM report WHERE $where ORDER BY time_ms",
             args,
         ).use { c ->
             buildList {
-                while (c.moveToNext()) add(Report(c.getString(0), c.getLong(1), c.getInt(2),
-                    Direction.valueOf(c.getString(3)), c.getInt(4), ReportSource.valueOf(c.getString(5)), c.getString(6)))
+                while (c.moveToNext()) {
+                    val line = lineById(c.getString(7))
+                    val dir = line.parseDirection(c.getString(3)) ?: continue
+                    add(Report(c.getString(0), c.getLong(1), line, c.getInt(2), dir, c.getInt(4),
+                        ReportSource.valueOf(c.getString(5)), c.getString(6)))
+                }
             }
         }
 }

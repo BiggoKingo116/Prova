@@ -18,7 +18,7 @@ private const val MAX_AGE_MS = 7L * 24 * 3600 * 1000
 
 data class Progress(val label: String, val fraction: Float?)
 
-/** Scarica il GTFS, ne estrae la Metro A e tiene in [filesDir] solo quella (poche centinaia di KB). */
+/** Scarica il GTFS, ne estrae le linee della metro e tiene in [filesDir] solo quelle (circa un MB). */
 class ScheduleRepository(private val filesDir: File, private val cacheDir: File) {
     private val cache = scheduleFile(filesDir)
     private val client = OkHttpClient.Builder()
@@ -60,9 +60,9 @@ class ScheduleRepository(private val filesDir: File, private val cacheDir: File)
                 }
             }
 
-            onProgress(Progress("Estraggo le corse della Metro A", 0f))
+            onProgress(Progress("Estraggo le corse della metro", 0f))
             val schedule = ZipFile(zipFile).use { zip ->
-                GtfsParser.parse(zip) { onProgress(Progress("Estraggo le corse della Metro A", it)) }
+                GtfsParser.parse(zip) { onProgress(Progress("Estraggo le corse della metro", it)) }
             }
 
             val tmp = File(filesDir, "${cache.name}.tmp")
@@ -75,8 +75,11 @@ class ScheduleRepository(private val filesDir: File, private val cacheDir: File)
     }
 }
 
-private fun scheduleFile(filesDir: File) = File(filesDir, "metro_a_schedule.txt")
+/** Le versioni con la sola linea A usavano "metro_a_schedule.txt": [readCachedSchedule] lo cancella. */
+private fun scheduleFile(filesDir: File) = File(filesDir, "metro_schedule.txt")
 
 /** L'orario salvato sul telefono, o null se manca; bloccante, per il widget e gli avvisi. */
-fun readCachedSchedule(filesDir: File): Schedule? =
-    runCatching { scheduleFile(filesDir).reader().use { Schedule.read(it) } }.getOrNull()
+fun readCachedSchedule(filesDir: File): Schedule? {
+    File(filesDir, "metro_a_schedule.txt").delete()
+    return runCatching { scheduleFile(filesDir).reader().use { Schedule.read(it) } }.getOrNull()
+}

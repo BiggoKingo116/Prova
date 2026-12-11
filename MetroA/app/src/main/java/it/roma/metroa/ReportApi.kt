@@ -28,8 +28,8 @@ class ReportApi(
 
     fun upload(r: Report, deviceId: String): UploadResult {
         val body = JSONObject()
-            .put("id", r.id).put("time_ms", r.timeMs).put("station", r.station)
-            .put("direction", r.direction.name).put("offset_s", r.offsetS)
+            .put("id", r.id).put("time_ms", r.timeMs).put("line", r.line.id).put("station", r.station)
+            .put("direction", r.line.wire(r.direction)).put("offset_s", r.offsetS)
             .put("source", r.source.name).put("device_id", deviceId)
         r.tripId?.let { body.put("trip_id", it) }
         val request = request("reports")
@@ -48,7 +48,7 @@ class ReportApi(
     /** Segnalazioni con numero progressivo > [afterSeq] e ora ≥ [sinceMs]. Restituisce anche l'ultimo numero visto. */
     fun fetch(afterSeq: Long, sinceMs: Long, limit: Int = 1000): Pair<List<Report>, Long> {
         val url = "$baseUrl/rest/v1/reports".toHttpUrl().newBuilder()
-            .addQueryParameter("select", "id,seq,time_ms,station,direction,offset_s,source")
+            .addQueryParameter("select", "id,seq,time_ms,line,station,direction,offset_s,source")
             .addQueryParameter("seq", "gt.$afterSeq")
             .addQueryParameter("time_ms", "gte.$sinceMs")
             .addQueryParameter("order", "seq.asc")
@@ -63,9 +63,11 @@ class ReportApi(
                 val o = arr.getJSONObject(i)
                 maxSeq = maxOf(maxSeq, o.getLong("seq"))
                 runCatching {
+                    // Linee e direzioni sconosciute (di versioni più nuove dell'app) si saltano
+                    val line = LINES.first { it.id == o.optString("line", "A") }
                     Report(
-                        o.getString("id"), o.getLong("time_ms"), o.getInt("station"),
-                        Direction.valueOf(o.getString("direction")), o.getInt("offset_s"),
+                        o.getString("id"), o.getLong("time_ms"), line, o.getInt("station"),
+                        line.parseDirection(o.getString("direction"))!!, o.getInt("offset_s"),
                         ReportSource.valueOf(o.getString("source")),
                     )
                 }.getOrNull()

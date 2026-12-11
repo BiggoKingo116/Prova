@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val settings by vm.settings.collectAsStateWithLifecycle()
-            MetroTheme(settings.theme) { MetroScreen(vm) }
+            MetroTheme(settings.theme, settings.line) { MetroScreen(vm) }
         }
     }
 }

@@ -8,9 +8,9 @@ import org.junit.Test
 
 class TripTest {
     private val start = 1_790_000_000_000L
-    private fun trip(board: Int = 9, dir: Direction = Direction.TO_ANAGNINA, passages: List<TripPassage> = emptyList(),
-                     match: TripMatch? = null) = TripState("t", dir, board, start, match, passages)
-    private fun at(i: Int) = STATIONS[i]
+    private fun trip(board: Int = 9, dir: Direction = Direction.TO_END, passages: List<TripPassage> = emptyList(),
+                     match: TripMatch? = null) = TripState("t", LINE_A, dir, board, start, match, passages)
+    private fun at(i: Int) = LINE_A.stations[i]
 
     @Test fun detectsTheNextStationNearby() {
         val t = trip()
@@ -66,10 +66,10 @@ class TripTest {
     }
 
     @Test fun towardBattistiniGoesDown() {
-        val t = trip(board = 11, dir = Direction.TO_BATTISTINI)
+        val t = trip(board = 11, dir = Direction.TO_START)
         assertEquals(10, t.nextStation)
         assertEquals(10, detectPassage(t, at(10).lat, at(10).lon, 30f, start + 60_000))
-        assertNull(trip(board = 0, dir = Direction.TO_BATTISTINI).nextStation)
+        assertNull(trip(board = 0, dir = Direction.TO_START).nextStation)
     }
 
     @Test fun offsetsAndSummaryAgainstTheTimetable() {
@@ -89,6 +89,17 @@ class TripTest {
         assertEquals(120, plausibleOffset(120))
         assertNull(plausibleOffset(1200))
         assertNull(plausibleOffset(null))
+    }
+
+    @Test fun tripsOnTheBranchFollowItsStations() {
+        val b1 = LINE_B1.stations
+        // Sulla B1 dopo Bologna (14) viene Sant'Agnese (15), non Tiburtina come sulla B
+        val t = TripState("t", LINE_B1, Direction.TO_END, 14, start, null)
+        assertEquals(15, t.nextStation)
+        assertEquals(15, detectPassage(t, b1[15].lat, b1[15].lon, 30f, start + 60_000))
+        val tb = TripState("t", LINE_B, Direction.TO_END, 14, start, null)
+        assertNull(detectPassage(tb, b1[15].lat, b1[15].lon, 30f, start + 60_000))
+        assertNull(TripState("t", LINE_B1, Direction.TO_END, LINE_B1.last, start, null).nextStation)
     }
 
     @Test fun tripEndsOnlyWhenMarked() {

@@ -41,13 +41,13 @@ object TripTracker {
         _state.value = runCatching { decode(prefs(context).getString("trip", null)) }.getOrNull()
     }
 
-    fun start(context: Context, dir: Direction, boardStation: Int, shareTrack: Boolean) {
+    fun start(context: Context, line: Line, dir: Direction, boardStation: Int, shareTrack: Boolean) {
         val now = System.currentTimeMillis()
-        val sched = schedule(context)
+        val sched = schedule(context)?.get(line)
         confirmer.reset()
         lastPointMs = 0
-        save(context, TripState(UUID.randomUUID().toString(), dir, boardStation, now, sched?.matchTrip(boardStation, dir, now),
-            shareTrack = shareTrack))
+        save(context, TripState(UUID.randomUUID().toString(), line, dir, boardStation, now,
+            sched?.matchTrip(boardStation, dir, now), shareTrack = shareTrack))
         // Senza permesso di posizione niente servizio (Android 14 non lo consente): si segnano le stazioni a mano
         if (hasLocationPermission(context)) {
             ContextCompat.startForegroundService(context, Intent(context, TripService::class.java))
@@ -94,15 +94,16 @@ object TripTracker {
         confirmer.reset()
         // Al primo passaggio si ricontrolla la corsa: l'ora in cui si preme "sono sul treno" è approssimativa
         if (t.passages.isEmpty()) {
-            schedule(context)?.matchTrip(station, t.direction, timeMs)?.let { t = t.copy(match = it) }
+            schedule(context)?.get(t.line)?.matchTrip(station, t.direction, timeMs)?.let { t = t.copy(match = it) }
         }
         t = t.copy(passages = t.passages + TripPassage(station, timeMs, manual))
         val offset = plausibleOffset(t.offsetAt(station, timeMs))
         if (offset != null) {
-            saveAndUpload(context, Report(UUID.randomUUID().toString(), timeMs, station, t.direction, offset, ReportSource.TRIP, t.id))
+            saveAndUpload(context, Report(UUID.randomUUID().toString(), timeMs, t.line, station, t.direction, offset,
+                ReportSource.TRIP, t.id))
         }
         // Al capolinea il viaggio finisce da solo
-        if (isEndOfLine(station, t.direction)) t = t.copy(endMs = timeMs)
+        if (t.line.isEndOfLine(station, t.direction)) t = t.copy(endMs = timeMs)
         save(context, t)
         if (!t.active) context.stopService(Intent(context, TripService::class.java))
     }
@@ -139,7 +140,7 @@ object TripTracker {
     }
 
     private fun encode(t: TripState) = JSONObject()
-        .put("id", t.id).put("direction", t.direction.name).put("board", t.boardStation).put("start", t.startMs)
+        .put("id", t.id).put("line", t.line.id).put("direction", t.line.wire(t.direction)).put("board", t.boardStation).put("start", t.startMs)
         .put("end", t.endMs ?: -1)
         .put("shareTrack", t.shareTrack)
         .put("tripId", t.match?.tripId)
@@ -155,8 +156,10 @@ object TripTracker {
         val match = o.optString("tripId").takeIf { it.isNotEmpty() && o.has("tripId") }
             ?.let { id -> TripMatch(id, sched.keys().asSequence().associate { it.toInt() to sched.getLong(it) }) }
         val ps = o.getJSONArray("passages")
+        // Un viaggio salvato da una versione con la sola linea A non ha "line"
+        val line = lineById(o.optString("line", "A"))
         return TripState(
-            o.getString("id"), Direction.valueOf(o.getString("direction")), o.getInt("board"), o.getLong("start"), match,
+            o.getString("id"), line, line.parseDirection(o.getString("direction")) ?: return null, o.getInt("board"), o.getLong("start"), match,
             (0 until ps.length()).map { ps.getJSONObject(it).let { p -> TripPassage(p.getInt("s"), p.getLong("t"), p.getBoolean("m")) } },
             o.getLong("end").takeIf { it >= 0 },
             shareTrack = o.optBoolean("shareTrack", false),
@@ -243,17 +246,17 @@ class TripService : Service() {
             val offset = t.currentOffsetS?.let { " · ${offsetText(it)}" }.orEmpty()
             return NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-                .setContentTitle("Sul treno verso ${STATIONS[t.direction.terminus].name}")
+                .setContentTitle("Sul treno della ${t.line.id} verso ${t.line.terminusName(t.direction)}")
                 .setContentText(
                     listOfNotNull(
-                        t.passages.lastOrNull()?.let { "Ultima: ${STATIONS[it.station].name}" },
-                        next?.let { "prossima: ${STATIONS[it].name}" } ?: "capolinea",
+                        t.passages.lastOrNull()?.let { "Ultima: ${t.line.stations[it.station].name}" },
+                        next?.let { "prossima: ${t.line.stations[it].name}" } ?: "capolinea",
                     ).joinToString(" · ").replaceFirstChar { it.uppercase() } + offset
                 )
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
-                .apply { if (next != null) addAction(0, "Siamo a ${STATIONS[next].name}", action(ACTION_MARK, 1)) }
+                .apply { if (next != null) addAction(0, "Siamo a ${t.line.stations[next].name}", action(ACTION_MARK, 1)) }
                 .addAction(0, "Sono sceso", action(ACTION_FINISH, 2))
                 .build()
         }

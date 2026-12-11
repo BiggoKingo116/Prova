@@ -25,6 +25,8 @@ data class SyncStatus(
 )
 
 data class UiState(
+    /** La linea mostrata; tutto il resto dello stato (treni, ritardi, avvisi) è di questa linea. */
+    val line: Line = LINE_A,
     val trains: List<Train> = emptyList(),
     /** Scaricamento/elaborazione dell'orario in corso. */
     val progress: Progress? = null,
@@ -60,15 +62,17 @@ class MetroViewModel(app: Application) : AndroidViewModel(app) {
     private var loadJob: Job? = null
     private val syncLock = Mutex()
 
-    /** Quando l'utente ha segnalato o risposto per ultimo, per direzione: non richiedere conferma subito dopo. */
-    private val answeredAt = java.util.concurrent.ConcurrentHashMap<Direction, Long>()
-
-    private val _state = MutableStateFlow(UiState(sync = SyncStatus(configured = api != null)))
-    val state: StateFlow<UiState> = _state
+    /** Quando l'utente ha segnalato o risposto per ultimo, per linea e direzione: non richiedere conferma subito dopo. */
+    private val answeredAt = java.util.concurrent.ConcurrentHashMap<Pair<Line, Direction>, Long>()
 
     private val settingsStore = SettingsStore(app.getSharedPreferences("settings", 0))
     private val _settings = MutableStateFlow(settingsStore.load())
     val settings: StateFlow<AppSettings> = _settings
+
+    private val _state = MutableStateFlow(UiState(line = _settings.value.line, sync = SyncStatus(configured = api != null)))
+    val state: StateFlow<UiState> = _state
+
+    private val line: Line get() = _settings.value.line
 
     fun updateSettings(change: (AppSettings) -> AppSettings) {
         val old = _settings.value
@@ -78,7 +82,17 @@ class MetroViewModel(app: Application) : AndroidViewModel(app) {
         if (new.useLocation != old.useLocation) startLocation()
         if (new.powerSaving != old.powerSaving) checkPowerSaving()
         if (new.favorites != old.favorites) updateWidget()
+        if (new.line != old.line) {
+            _state.update {
+                it.copy(line = new.line, segmentSeconds = schedule?.get(new.line)?.segmentSeconds, trains = emptyList())
+            }
+            lastFix?.let { f -> _state.update { it.copy(location = whereFrom(f.lat, f.lon, f.acc, f.precise, new.line)) } }
+            refresh()
+        }
     }
+
+    /** Mostra un'altra linea (la scelta resta per la prossima apertura). */
+    fun selectLine(l: Line) = updateSettings { it.copy(line = l) }
 
     /** Viaggio "sono sul treno" in corso o appena concluso (riepilogo). */
     val trip: StateFlow<TripState?> = TripTracker.state
@@ -99,7 +113,7 @@ class MetroViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun startTrip(dir: Direction, boardStation: Int) =
-        TripTracker.start(getApplication(), dir, boardStation, shareTrack = _settings.value.shareGpsTrack)
+        TripTracker.start(getApplication(), line, dir, boardStation, shareTrack = _settings.value.shareGpsTrack)
     fun markNextStation() = TripTracker.markNextStation(getApplication())
     fun finishTrip() = TripTracker.finish(getApplication())
     fun dismissTrip() = TripTracker.dismiss(getApplication())
@@ -127,7 +141,7 @@ class MetroViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun use(s: Schedule) {
         schedule = s
-        _state.update { it.copy(scheduleDownloadedAtMs = s.downloadedAtMs, segmentSeconds = s.segmentSeconds) }
+        _state.update { it.copy(scheduleDownloadedAtMs = s.downloadedAtMs, segmentSeconds = s[line].segmentSeconds) }
         refresh()
     }
 
@@ -171,6 +185,10 @@ class MetroViewModel(app: Application) : AndroidViewModel(app) {
 
     private var locationJob: Job? = null
 
+    /** L'ultima posizione usata, per ricalcolare la stazione vicina quando si cambia linea. */
+    private class Fix(val lat: Double, val lon: Double, val acc: Float, val precise: Boolean)
+    @Volatile private var lastFix: Fix? = null
+
     /** (Ri)avvia la ricerca della stazione vicina: all'apertura dell'app e dopo la risposta sul permesso. */
     fun startLocation() {
         locationJob?.cancel()
@@ -193,26 +211,30 @@ class MetroViewModel(app: Application) : AndroidViewModel(app) {
             val acc = if (loc.hasAccuracy()) loc.accuracy else 100f
             if (!isBetterFix(loc.time, acc, best?.time, best?.let { if (it.hasAccuracy()) it.accuracy else 100f })) return@collect
             best = loc
-            _state.update { it.copy(location = whereFrom(loc.latitude, loc.longitude, acc, precise)) }
+            lastFix = Fix(loc.latitude, loc.longitude, acc, precise)
+            _state.update { it.copy(location = whereFrom(loc.latitude, loc.longitude, acc, precise, line)) }
         }
     }
 
-    private fun delayFor(dir: Direction, now: ZonedDateTime) =
-        model.forDirection(dir, now.toInstant().toEpochMilli(), now.hour)
+    private fun delayFor(l: Line, dir: Direction, now: ZonedDateTime) =
+        model.forDirection(l, dir, now.toInstant().toEpochMilli(), now.hour)
 
     private fun refresh() {
+        val l = line
         val now = ZonedDateTime.now(ROME)
         val nowMs = now.toInstant().toEpochMilli()
-        val delays = Direction.entries.associateWith { delayFor(it, now) }
-        val trains = schedule?.trainsAt(now) { delays.getValue(it).medianS } ?: emptyList()
-        val recent = model.recent(nowMs).sortedByDescending { it.timeMs }
+        val delays = Direction.entries.associateWith { delayFor(l, it, now) }
+        val trains = schedule?.get(l)?.trainsAt(now) { delays.getValue(it).medianS } ?: emptyList()
+        val recent = model.recent(l, nowMs).sortedByDescending { it.timeMs }
         val ask = Direction.entries.filter { d ->
-            delays.getValue(d).live && (answeredAt[d]?.let { nowMs - it > LIVE_WINDOW_MS } ?: true)
+            delays.getValue(d).live && (answeredAt[l to d]?.let { nowMs - it > LIVE_WINDOW_MS } ?: true)
         }
         val alert = TrainAlerts.current(getApplication())
         _state.update {
+            // Cambio di linea nel frattempo: questi dati sono della linea vecchia
+            if (it.line != l) return@update it
             it.copy(
-                trains = trains, delays = delays, recentReports = recent, alerts = model.alerts(nowMs),
+                trains = trains, delays = delays, recentReports = recent, alerts = model.alerts(l, nowMs),
                 askConfirm = ask, trainAlert = alert,
             )
         }
@@ -220,8 +242,9 @@ class MetroViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Prossimo treno per [dir] in ogni stazione, per i minuti scritti accanto ai nomi sulla linea. */
     fun nextAtEveryStation(dir: Direction): List<Arrival?> {
+        val l = line
         val now = ZonedDateTime.now(ROME)
-        return schedule?.nextAtEveryStation(dir, now, delayFor(dir, now).medianS) ?: List(STATIONS.size) { null }
+        return schedule?.get(l)?.nextAtEveryStation(dir, now, delayFor(l, dir, now).medianS) ?: List(l.stations.size) { null }
     }
 
     private fun updateWidget() {
@@ -233,13 +256,14 @@ class MetroViewModel(app: Application) : AndroidViewModel(app) {
      * [AppSettings.alertLeadMinutes] minuti; suona quei minuti prima. Null se non ci sono treni adatti.
      */
     fun setTrainAlert(station: Int, dir: Direction): TrainAlert? {
-        val s = schedule ?: return null
+        val l = line
+        val s = schedule?.get(l) ?: return null
         val now = ZonedDateTime.now(ROME)
         val leadMs = _settings.value.alertLeadMinutes * 60_000L
         val nowMs = now.toInstant().toEpochMilli()
-        val trainAt = s.nextArrivalTimes(station, dir, now, delayFor(dir, now).medianS, count = 10)
+        val trainAt = s.nextArrivalTimes(station, dir, now, delayFor(l, dir, now).medianS, count = 10)
             .firstOrNull { it - nowMs >= leadMs + 30_000 } ?: return null
-        val alert = TrainAlert(station, dir, trainAt, trainAt - leadMs)
+        val alert = TrainAlert(l, station, dir, trainAt, trainAt - leadMs)
         TrainAlerts.set(getApplication(), alert)
         _state.update { it.copy(trainAlert = alert) }
         return alert
@@ -250,18 +274,21 @@ class MetroViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(trainAlert = null) }
     }
 
-    fun arrivals(station: Int, dir: Direction): List<Arrival> {
+    /** Prossimi arrivi in una stazione di una linea qualsiasi (le preferite possono essere su altre linee). */
+    fun arrivals(l: Line, station: Int, dir: Direction): List<Arrival> {
         val now = ZonedDateTime.now(ROME)
-        val passages = schedule?.passages(station, dir, now) ?: return emptyList()
-        return board(passages, delayFor(dir, now).medianS)
+        val passages = schedule?.get(l)?.passages(station, dir, now) ?: return emptyList()
+        return board(passages, delayFor(l, dir, now).medianS)
     }
+
+    fun arrivals(station: Int, dir: Direction) = arrivals(line, station, dir)
 
     /**
      * "Il treno è arrivato adesso": lo scarto si calcola dal passaggio programmato più vicino.
      * Restituisce lo scarto in secondi, o null se entro 10 minuti non c'è un passaggio in orario.
      */
     fun reportArrivedNow(station: Int, dir: Direction): ReportOutcome {
-        val offset = schedule?.offsetFromNearest(station, dir, ZonedDateTime.now(ROME)) ?: return ReportOutcome.NoTrain
+        val offset = schedule?.get(line)?.offsetFromNearest(station, dir, ZonedDateTime.now(ROME)) ?: return ReportOutcome.NoTrain
         return submit(station, dir, offset, ReportSource.ARRIVAL)
     }
 
@@ -273,15 +300,16 @@ class MetroViewModel(app: Application) : AndroidViewModel(app) {
      * La stazione è quella vicina se nota, altrimenti quella della segnalazione più recente.
      */
     fun answerLive(dir: Direction, confirm: Boolean): ReportOutcome {
+        val l = line
         val now = System.currentTimeMillis()
-        val estimate = model.forDirection(dir, now, ZonedDateTime.now(ROME).hour)
-        val station = _state.value.location.station
-            ?: model.recent(now).filter { it.direction == dir }.maxByOrNull { it.timeMs }?.station
+        val estimate = model.forDirection(l, dir, now, ZonedDateTime.now(ROME).hour)
+        val station = _state.value.location.stationOn(l)
+            ?: model.recent(l, now).filter { it.direction == dir }.maxByOrNull { it.timeMs }?.station
             ?: return ReportOutcome.NoTrain
         val outcome = if (confirm) submit(station, dir, estimate.medianS, ReportSource.CONFIRM)
             else submit(station, dir, 0, ReportSource.DENY)
         // Già segnalato da poco: la domanda sparisce comunque, la risposta c'è già
-        if (outcome == ReportOutcome.TooSoon) answeredAt[dir] = now
+        if (outcome == ReportOutcome.TooSoon) answeredAt[l to dir] = now
         return outcome
     }
 
@@ -291,19 +319,19 @@ class MetroViewModel(app: Application) : AndroidViewModel(app) {
     private val ownRecent = ArrayList<Report>()
 
     /** C'è già una propria segnalazione (anche di un viaggio in corso) per questa stazione e direzione da meno di 30 s? */
-    private fun tooSoon(station: Int, dir: Direction, nowMs: Long): Boolean {
+    private fun tooSoon(l: Line, station: Int, dir: Direction, nowMs: Long): Boolean {
         ownRecent.removeAll { nowMs - it.timeMs >= SAME_STATION_GAP_MS }
         val trip = TripTracker.state.value
-        return ownRecent.any { it.station == station && it.direction == dir } ||
-            (trip != null && trip.direction == dir &&
+        return ownRecent.any { it.line == l && it.station == station && it.direction == dir } ||
+            (trip != null && trip.line == l && trip.direction == dir &&
                 trip.passages.any { it.station == station && nowMs - it.timeMs < SAME_STATION_GAP_MS })
     }
 
     private fun submit(station: Int, dir: Direction, offsetS: Int, source: ReportSource): ReportOutcome {
-        val r = Report(UUID.randomUUID().toString(), System.currentTimeMillis(), station, dir, offsetS, source)
-        if (tooSoon(station, dir, r.timeMs)) return ReportOutcome.TooSoon
+        val r = Report(UUID.randomUUID().toString(), System.currentTimeMillis(), line, station, dir, offsetS, source)
+        if (tooSoon(r.line, station, dir, r.timeMs)) return ReportOutcome.TooSoon
         ownRecent += r
-        answeredAt[dir] = r.timeMs
+        answeredAt[r.line to dir] = r.timeMs
         model = DelayModel(model.reports + r)
         refresh()
         viewModelScope.launch {
@@ -332,7 +360,8 @@ class MetroViewModel(app: Application) : AndroidViewModel(app) {
             if (rejected.isNotEmpty()) {
                 val r = rejected.last()
                 _state.update {
-                    it.copy(notice = "Segnalazione su ${STATIONS[r.report.station].name} non accettata dal server: " +
+                    it.copy(notice = "Segnalazione su ${r.report.line.stations[r.report.station].name} " +
+                        "(${r.report.line.name}) non accettata dal server: " +
                         rejectionText(r.reason) + if (rejected.size > 1) " (e altre ${rejected.size - 1})" else "")
                 }
             }

@@ -33,15 +33,16 @@ fun FeedbackScreen(
 ) {
     val p = LocalPalette.current
     val haptic = LocalHapticFeedback.current
+    val line = state.line
+    val near = state.location.stationOn(line)
     // Stazione di partenza: quella da cui si arriva, poi quella vicina, poi Termini
-    var station by rememberSaveable { mutableIntStateOf(initialStation ?: state.location.station ?: 11) }
+    var station by rememberSaveable(line) { mutableIntStateOf(initialStation ?: near ?: line.defaultStation) }
     // Se la posizione arriva dopo, e l'utente non ha ancora scelto, si passa alla stazione vicina
-    var picked by rememberSaveable { mutableStateOf(initialStation != null) }
-    LaunchedEffect(state.location.station) {
-        val n = state.location.station
-        if (!picked && n != null) station = n
+    var picked by rememberSaveable(line) { mutableStateOf(initialStation != null) }
+    LaunchedEffect(near) {
+        if (!picked && near != null) station = near
     }
-    var dir by rememberSaveable { mutableStateOf(Direction.TO_ANAGNINA) }
+    var dir by rememberSaveable { mutableStateOf(Direction.TO_END) }
     var timing by rememberSaveable { mutableStateOf<Timing?>(null) }
     var minutes by rememberSaveable { mutableIntStateOf(2) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -54,9 +55,12 @@ fun FeedbackScreen(
             .padding(bottom = 32.dp)
     ) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack, contentPadding = PaddingValues(0.dp)) { Text("← Linea", color = p.lineA) }
+            TextButton(onClick = onBack, contentPadding = PaddingValues(0.dp)) { Text("← Linea", color = p.accent) }
         }
-        Text("Segnala", color = p.ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Segnala", color = p.ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            LineBadge(line, size = 32)
+        }
         Text(
             "Dì se i treni sono in anticipo o in ritardo rispetto all'orario. Le segnalazioni sono condivise " +
                 "con tutti e correggono le stime dell'app.",
@@ -66,27 +70,27 @@ fun FeedbackScreen(
         SectionTitle("Situazione adesso")
         state.alerts.forEach { a -> key("alert", a.direction) { Appearing { AlertCard(a) } } }
         InfoCard {
-            Direction.entries.forEach { d -> DelayLine(d, state.delays[d] ?: NO_DATA) }
+            Direction.entries.forEach { d -> DelayLine(line, d, state.delays[d] ?: NO_DATA) }
         }
         Direction.entries.forEach { d ->
             Appearing(visible = d in state.askConfirm) {
-                ConfirmCard(d, state.delays[d] ?: NO_DATA) { yes ->
+                ConfirmCard(line, d, state.delays[d] ?: NO_DATA) { yes ->
                     message = outcomeText(vm.answerLive(d, yes))
                 }
             }
         }
 
         SectionTitle("Dove sei")
-        StationPicker(station) { station = it; picked = true; message = null }
-        val nearby = state.location.station
+        StationPicker(line, station) { station = it; picked = true; message = null }
+        val nearby = near
         when {
             state.location == Where.NoPermission -> TextButton(onClick = onRequestLocation, contentPadding = PaddingValues(0.dp)) {
-                Text("📍 Usa la mia posizione", color = p.lineA)
+                Text("📍 Usa la mia posizione", color = p.accent)
             }
             nearby != null && nearby != station -> TextButton(
                 onClick = { station = nearby; picked = true; message = null },
                 contentPadding = PaddingValues(0.dp),
-            ) { Text("📍 Sei a ${STATIONS[nearby].name}? Usala", color = p.lineA) }
+            ) { Text("📍 Sei a ${line.stations[nearby].name}? Usala", color = p.accent) }
             nearby != null -> Text("📍 Stazione più vicina a te", color = p.mute, fontSize = 13.sp,
                 modifier = Modifier.padding(top = 6.dp))
         }
@@ -94,15 +98,15 @@ fun FeedbackScreen(
             Direction.entries.forEach { d ->
                 FilterChip(
                     selected = dir == d, onClick = { dir = d; message = null },
-                    label = { Text(directionLabel(d)) },
+                    label = { Text(directionLabel(line, d)) },
                     colors = chipColors(),
                 )
             }
         }
-        val terminus = isEndOfLine(station, dir)
+        val terminus = line.isEndOfLine(station, dir)
         if (terminus) {
-            Text("${STATIONS[station].name} è il capolinea in questa direzione: scegli l'altra.",
-                color = p.lineA, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+            Text("${line.stations[station].name} è il capolinea in questa direzione: scegli l'altra.",
+                color = p.accent, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
         }
 
         SectionTitle("Il treno è arrivato adesso?")
@@ -117,8 +121,8 @@ fun FeedbackScreen(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             shape = RoundedCornerShape(50),
             contentPadding = PaddingValues(vertical = 14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = p.lineA, contentColor = Color.White),
-        ) { Text(if (isStartOfLine(station, dir)) "Treno partito adesso" else "Treno arrivato adesso") }
+            colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = Color.White),
+        ) { Text(if (line.isStartOfLine(station, dir)) "Treno partito adesso" else "Treno arrivato adesso") }
 
         SectionTitle("Oppure dimmi com'è")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -147,10 +151,10 @@ fun FeedbackScreen(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             shape = RoundedCornerShape(50),
             contentPadding = PaddingValues(vertical = 12.dp),
-        ) { Text("Invia segnalazione", color = if (timing != null && !terminus) p.lineA else p.mute) }
+        ) { Text("Invia segnalazione", color = if (timing != null && !terminus) p.accent else p.mute) }
 
         Appearing(visible = message != null) {
-            InfoCard(Modifier.padding(top = 6.dp), color = p.lineSoft) {
+            InfoCard(Modifier.padding(top = 6.dp), color = p.accentSoft) {
                 Text(message.orEmpty(), color = p.ink, fontSize = 14.sp)
             }
         }
@@ -163,10 +167,10 @@ fun FeedbackScreen(
             state.recentReports.take(20).forEach { r ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Text(fmt.format(Date(r.timeMs)), color = p.mute, fontSize = 14.sp, modifier = Modifier.width(52.dp))
-                    Text("${STATIONS[r.station].name} → ${STATIONS[r.direction.terminus].name}",
+                    Text("${r.line.stations[r.station].name} → ${r.line.terminusName(r.direction)}",
                         color = p.ink, fontSize = 14.sp, modifier = Modifier.weight(1f))
                     val kind = when (r.source) { ReportSource.CONFIRM -> "✓ "; ReportSource.DENY -> "✗ "; else -> "" }
-                    Text(kind + formatOffsetShort(r.offsetS), color = if (r.offsetS > 60) p.lineA else p.ink, fontSize = 14.sp)
+                    Text(kind + formatOffsetShort(r.offsetS), color = if (r.offsetS > 60) p.accent else p.ink, fontSize = 14.sp)
                 }
             }
         }
@@ -185,13 +189,13 @@ private fun SectionTitle(text: String) {
 
 @Composable
 fun chipColors() = FilterChipDefaults.filterChipColors(
-    selectedContainerColor = LocalPalette.current.lineA,
+    selectedContainerColor = LocalPalette.current.accent,
     selectedLabelColor = Color.White,
     labelColor = LocalPalette.current.ink,
 )
 
 @Composable
-fun DelayLine(dir: Direction, d: DelayEstimate) {
+fun DelayLine(line: Line, dir: Direction, d: DelayEstimate) {
     val p = LocalPalette.current
     val text = when {
         d.count == 0 -> "nessuna segnalazione"
@@ -199,14 +203,14 @@ fun DelayLine(dir: Direction, d: DelayEstimate) {
         else -> "di solito ${describeOffset(d.medianS)} a quest'ora (${d.count} segnalazioni)"
     }
     Row(Modifier.padding(vertical = 3.dp)) {
-        Text(directionLabel(dir) + ": ", color = p.mute, fontSize = 14.sp)
-        Text(text, color = if (d.live && d.medianS > 60) p.lineA else p.ink, fontSize = 14.sp,
+        Text(directionLabel(line, dir) + ": ", color = p.mute, fontSize = 14.sp)
+        Text(text, color = if (d.live && d.medianS > 60) p.accent else p.ink, fontSize = 14.sp,
             fontWeight = if (d.live) FontWeight.SemiBold else FontWeight.Normal)
     }
 }
 
 @Composable
-fun StationPicker(station: Int, onPick: (Int) -> Unit) {
+fun StationPicker(line: Line, station: Int, onPick: (Int) -> Unit) {
     val p = LocalPalette.current
     var open by remember { mutableStateOf(false) }
     Box {
@@ -215,11 +219,11 @@ fun StationPicker(station: Int, onPick: (Int) -> Unit) {
                 .clickable { open = true }.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(STATIONS[station].name, color = p.ink, fontSize = 17.sp, modifier = Modifier.weight(1f))
+            Text(line.stations[station].name, color = p.ink, fontSize = 17.sp, modifier = Modifier.weight(1f))
             Text("▾", color = p.mute)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            STATIONS.forEachIndexed { i, s ->
+            line.stations.forEachIndexed { i, s ->
                 DropdownMenuItem(text = { Text(s.name) }, onClick = { onPick(i); open = false })
             }
         }
@@ -240,11 +244,11 @@ private fun SyncLine(s: SyncStatus, onRetry: () -> Unit) {
     HorizontalDivider(Modifier.padding(top = 20.dp, bottom = 8.dp), color = p.rule)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(text, color = p.mute, fontSize = 12.sp, modifier = Modifier.weight(1f))
-        if (s.configured && s.error != null) TextButton(onClick = onRetry) { Text("Riprova", color = p.lineA) }
+        if (s.configured && s.error != null) TextButton(onClick = onRetry) { Text("Riprova", color = p.accent) }
     }
 }
 
-fun directionLabel(d: Direction) = "Verso ${STATIONS[d.terminus].name}"
+fun directionLabel(line: Line, d: Direction) = "Verso ${line.terminusName(d)}"
 
 /** "in ritardo di 2 min", "in anticipo di 1 min", "in orario" (sotto i 30 secondi). */
 fun describeOffset(s: Int): String {

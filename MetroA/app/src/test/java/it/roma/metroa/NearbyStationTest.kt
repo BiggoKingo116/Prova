@@ -8,37 +8,68 @@ import org.junit.Test
 
 class NearbyStationTest {
     @Test fun atStationWithin500m() {
-        val termini = STATIONS[11]
+        val termini = LINE_A.stations[11]
         val w = whereFrom(termini.lat, termini.lon, 15f, precise = true)
-        assertEquals(11, w.station)
+        assertEquals(StationRef(LINE_A, 11), w.ref)
         assertTrue(w.atStation)
-        assertEquals(11, (w as Where).station)
+        assertEquals(11, (w as Where).stationOn(LINE_A))
         // Circa 1 km oltre il capolinea Anagnina: si mostra la stazione più vicina, ma non "sei qui"
-        val anagnina = STATIONS[LAST]
+        val anagnina = LINE_A.stations[LINE_A.last]
         val far = whereFrom(anagnina.lat, anagnina.lon + 0.012, 15f, precise = true)
-        assertEquals(LAST, far.station)
+        assertEquals(StationRef(LINE_A, LINE_A.last), far.ref)
         assertFalse(far.atStation)
         assertTrue(far.distanceM.toString(), far.distanceM in 900..1100)
-        assertNull((far as Where).station)
+        assertNull((far as Where).stationOn(LINE_A))
     }
 
     @Test fun vagueFixIsNeverAtAStation() {
-        val flaminio = STATIONS[7]
+        val flaminio = LINE_A.stations[7]
         assertTrue(whereFrom(flaminio.lat, flaminio.lon, 30f, precise = true).atStation)
         // Stesso punto ma errore di 600 m (sola rete, in galleria): non si dice "sei a Flaminio"
         assertFalse(whereFrom(flaminio.lat, flaminio.lon, 600f, precise = true).atStation)
     }
 
     @Test fun everyStationIsItsOwnNearest() {
-        STATIONS.forEachIndexed { i, s -> assertEquals(s.name, i, whereFrom(s.lat, s.lon, 10f, true).station) }
+        for (line in LINES) line.stations.forEachIndexed { i, s ->
+            assertEquals("${line.id} ${s.name}", StationRef(line, i), whereFrom(s.lat, s.lon, 10f, true, preferred = line).ref)
+        }
+    }
+
+    /** Termini e il tratto comune di B e B1 sono su più linee: vince quella che si sta guardando. */
+    @Test fun sharedStationsFollowTheShownLine() {
+        val termini = LINE_A.stations[11]
+        assertEquals(LINE_A, whereFrom(termini.lat, termini.lon, 10f, true, preferred = LINE_A).ref.line)
+        assertEquals(StationRef(LINE_B, 11), whereFrom(termini.lat, termini.lon, 10f, true, preferred = LINE_B).ref)
+        val bologna = LINE_B.stations[14]
+        assertEquals(StationRef(LINE_B1, 14), whereFrom(bologna.lat, bologna.lon, 10f, true, preferred = LINE_B1).ref)
+        // A Jonio, guardando la A: la stazione vicina è comunque Jonio, sulla B1
+        val jonio = LINE_B1.stations.last()
+        val w = whereFrom(jonio.lat, jonio.lon, 10f, true, preferred = LINE_A)
+        assertEquals(StationRef(LINE_B1, LINE_B1.last), w.ref)
+        assertNull((w as Where).stationOn(LINE_A))
+        assertEquals(LINE_B1.last, (w as Where).stationOn(LINE_B1))
+    }
+
+    @Test fun directionsHaveDatabaseNamesPerLine() {
+        assertEquals("TO_ANAGNINA", LINE_A.wire(Direction.TO_END))
+        assertEquals("TO_BATTISTINI", LINE_A.wire(Direction.TO_START))
+        assertEquals("TO_REBIBBIA", LINE_B.wire(Direction.TO_END))
+        assertEquals("TO_JONIO", LINE_B1.wire(Direction.TO_END))
+        assertEquals(Direction.TO_START, LINE_B1.parseDirection("TO_LAURENTINA"))
+        assertNull(LINE_B.parseDirection("TO_ANAGNINA"))
+        assertEquals("Rebibbia", LINE_B.terminusName(Direction.TO_END))
+        assertEquals(11, LINE_B.defaultStation)
+        // B e B1 hanno lo stesso tratto Laurentina–Bologna, con gli stessi indici
+        val trunk = { l: Line -> l.stations.take(15).map { Triple(it.name, it.lat, it.lon) } }
+        assertEquals(trunk(LINE_B), trunk(LINE_B1))
     }
 
     @Test fun terminusByDirection() {
-        assertTrue(isEndOfLine(LAST, Direction.TO_ANAGNINA))
-        assertTrue(isEndOfLine(0, Direction.TO_BATTISTINI))
-        assertTrue(isStartOfLine(0, Direction.TO_ANAGNINA))
-        assertTrue(isStartOfLine(LAST, Direction.TO_BATTISTINI))
-        assertFalse(isEndOfLine(11, Direction.TO_ANAGNINA) || isStartOfLine(11, Direction.TO_ANAGNINA))
+        assertTrue(LINE_A.isEndOfLine(LINE_A.last, Direction.TO_END))
+        assertTrue(LINE_A.isEndOfLine(0, Direction.TO_START))
+        assertTrue(LINE_A.isStartOfLine(0, Direction.TO_END))
+        assertTrue(LINE_A.isStartOfLine(LINE_A.last, Direction.TO_START))
+        assertFalse(LINE_A.isEndOfLine(11, Direction.TO_END) || LINE_A.isStartOfLine(11, Direction.TO_END))
     }
 
     @Test fun keepsTheBetterFix() {

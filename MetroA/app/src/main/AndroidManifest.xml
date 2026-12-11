@@ -11,7 +11,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <application
-        android:label="Metro A"
+        android:label="Metro Roma"
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/Theme.MetroA"
         android:supportsRtl="true">
@@ -27,7 +27,7 @@
         <receiver
             android:name=".NextTrainsWidget"
             android:exported="true"
-            android:label="Metro A – prossimi treni">
+            android:label="Metro Roma – prossimi treni">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
