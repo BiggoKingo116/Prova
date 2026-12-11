@@ -100,7 +100,8 @@ class ReportApiTest {
             {"id":"a","seq":7,"time_ms":1790000000000,"station":3,"direction":"TO_BATTISTINI","offset_s":-60,"source":"MANUAL"},
             {"id":"b","seq":9,"time_ms":1790000060000,"station":3,"direction":"SBAGLIATA","offset_s":0,"source":"MANUAL"},
             {"id":"c","seq":8,"time_ms":1790000060000,"line":"B","station":21,"direction":"TO_REBIBBIA","offset_s":0,"source":"TRIP"},
-            {"id":"d","seq":6,"time_ms":1790000060000,"line":"C","station":1,"direction":"TO_PANTANO","offset_s":0,"source":"MANUAL"},
+            {"id":"d","seq":6,"time_ms":1790000060000,"line":"D","station":1,"direction":"TO_ANAGNINA","offset_s":0,"source":"MANUAL"},
+            {"id":"f","seq":6,"time_ms":1790000060000,"line":"C","station":23,"direction":"TO_PANTANO","offset_s":0,"source":"MANUAL"},
             {"id":"e","seq":6,"time_ms":1790000060000,"line":"A","station":1,"direction":"TO_REBIBBIA","offset_s":0,"source":"MANUAL"}
         ]"""))
         val (reports, maxSeq) = api.fetch(afterSeq = 5, sinceMs = 1_000)
@@ -108,6 +109,7 @@ class ReportApiTest {
         assertEquals(listOf(
             Report("a", 1_790_000_000_000, LINE_A, 3, Direction.TO_START, -60, ReportSource.MANUAL),
             Report("c", 1_790_000_060_000, LINE_B, 21, Direction.TO_END, 0, ReportSource.TRIP),
+            Report("f", 1_790_000_060_000, LINE_C, 23, Direction.TO_START, 0, ReportSource.MANUAL),
         ), reports)
         assertEquals(9L, maxSeq)
         val path = server.takeRequest().requestUrl!!

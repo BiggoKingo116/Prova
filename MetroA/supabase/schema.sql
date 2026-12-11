@@ -17,8 +17,8 @@ create table if not exists public.reports (
 -- Viaggi "sono sul treno": tutte le stazioni passate in un viaggio hanno lo stesso trip_id
 alter table public.reports add column if not exists trip_id uuid;
 
--- Linee: A, B (Laurentina–Rebibbia) e B1 (Laurentina–Jonio). Le segnalazioni di prima della B sono della A.
--- Stazioni numerate da 0 (il capolinea Battistini o Laurentina) all'ultima; B e B1 hanno in comune 0–14
+-- Linee: A, B (Laurentina–Rebibbia), B1 (Laurentina–Jonio) e C (Pantano–Colosseo). Le segnalazioni di prima
+-- della B sono della A. Stazioni numerate da 0 (il capolinea Battistini, Laurentina o Pantano) all'ultima; B e B1 hanno in comune 0–14
 -- (Laurentina–Bologna). Ogni linea ha i suoi nomi delle direzioni.
 alter table public.reports add column if not exists line text not null default 'A';
 alter table public.reports drop constraint if exists reports_direction_check;
@@ -27,6 +27,7 @@ alter table public.reports add constraint reports_line_check check (
        (line = 'A'  and station between 0 and 26 and direction in ('TO_BATTISTINI', 'TO_ANAGNINA'))
     or (line = 'B'  and station between 0 and 21 and direction in ('TO_LAURENTINA', 'TO_REBIBBIA'))
     or (line = 'B1' and station between 0 and 18 and direction in ('TO_LAURENTINA', 'TO_JONIO'))
+    or (line = 'C'  and station between 0 and 23 and direction in ('TO_PANTANO', 'TO_COLOSSEO'))
 );
 
 -- ARRIVAL: "treno arrivato adesso"; MANUAL: scelta a mano; CONFIRM/DENY: conferma o smentita con un tocco;
@@ -205,6 +206,7 @@ alter table public.train_numbers add constraint train_numbers_line_check check (
        (line = 'A'  and station between 0 and 26 and direction in ('TO_BATTISTINI', 'TO_ANAGNINA'))
     or (line = 'B'  and station between 0 and 21 and direction in ('TO_LAURENTINA', 'TO_REBIBBIA'))
     or (line = 'B1' and station between 0 and 18 and direction in ('TO_LAURENTINA', 'TO_JONIO'))
+    or (line = 'C'  and station between 0 and 23 and direction in ('TO_PANTANO', 'TO_COLOSSEO'))
 );
 create index if not exists train_numbers_time on public.train_numbers (time_ms);
 create index if not exists train_numbers_number on public.train_numbers (train_number);

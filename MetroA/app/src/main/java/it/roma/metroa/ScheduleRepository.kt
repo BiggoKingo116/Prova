@@ -30,7 +30,9 @@ class ScheduleRepository(private val filesDir: File, private val cacheDir: File)
 
     fun needsRefresh(schedule: Schedule?, today: LocalDate): Boolean =
         schedule == null || !schedule.covers(today) ||
-            System.currentTimeMillis() - schedule.downloadedAtMs > MAX_AGE_MS
+            System.currentTimeMillis() - schedule.downloadedAtMs > MAX_AGE_MS ||
+            // Un orario salvato prima che esistesse una linea non ha le sue corse
+            LINES.any { schedule[it].trips.isEmpty() }
 
     suspend fun download(onProgress: (Progress) -> Unit): Schedule = withContext(Dispatchers.IO) {
         val zipFile = File(cacheDir, "rome_static_gtfs.zip")

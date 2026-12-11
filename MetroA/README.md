@@ -1,7 +1,7 @@
-# Metro A e B – Roma (Android)
+# Metro Roma (Android)
 
 App che mostra i treni della metro di Roma sui due binari, con i prossimi arrivi per stazione. Linee:
-**A** (Battistini–Anagnina), **B** (Laurentina–Rebibbia) e **B1** (Laurentina–Jonio). Si cambia linea dai
+**A** (Battistini–Anagnina), **B** (Laurentina–Rebibbia), **B1** (Laurentina–Jonio) e **C** (Pantano–Colosseo). Si cambia linea dai
 pulsanti sotto il titolo; l'app prende il colore della linea e la ricorda alla prossima apertura.
 
 ## Come compilarla
@@ -21,7 +21,7 @@ Da riga di comando (serve l'Android SDK, con `ANDROID_HOME` impostato o `sdk.dir
 ## Da dove arrivano i dati
 Il feed GTFS-Realtime di Roma Mobilità non trasmette la metropolitana (né posizioni né arrivi previsti),
 quindi l'app usa l'**orario programmato**: al primo avvio scarica il GTFS statico di Roma Servizi per la Mobilità
-(dati ATAC, licenza CC-BY 3.0, ~60 MB), estrae solo le corse della metro (route_id `MEA`, `MEB`, `MEB1`) e le salva
+(dati ATAC, licenza CC-BY 3.0, ~60 MB), estrae solo le corse della metro (route_id `MEA`, `MEB`, `MEB1`, `MEC`) e le salva
 sul telefono (circa un MB). L'orario viene riscaricato ogni 7 giorni, o prima se non copre più la data di oggi.
 
 Posizioni dei treni e minuti di attesa sono calcolati dall'orario e corretti con le segnalazioni degli utenti.
@@ -118,10 +118,10 @@ invia appena c'è rete. Per la stima del ritardo di una direzione l'app usa, in 
 Se il server rifiuta una segnalazione (per esempio una seconda sulla stessa stazione e direzione entro 30 s)
 l'app lo dice con il motivo e non la conta nelle stime; quelle doppie vengono fermate già prima dell'invio.
 
-**Con la linea B lo script è cambiato: va rieseguito.** Aggiunge la colonna `line` (A, B, B1) a `reports` e
+**Con le linee B e C lo script è cambiato: va rieseguito.** Aggiunge la colonna `line` (A, B, B1, C) a `reports` e
 `train_numbers`; le segnalazioni già presenti diventano della A, e la versione precedente dell'app continua a
 funzionare. Ogni linea ha i suoi nomi delle direzioni (`TO_BATTISTINI`/`TO_ANAGNINA`, `TO_LAURENTINA`/`TO_REBIBBIA`,
-`TO_LAURENTINA`/`TO_JONIO`) e le stazioni sono numerate da 0 lungo la linea (B e B1: 0–14 è Laurentina–Bologna).
+`TO_LAURENTINA`/`TO_JONIO`, `TO_PANTANO`/`TO_COLOSSEO`) e le stazioni sono numerate da 0 lungo la linea (B e B1: 0–14 è Laurentina–Bologna).
 
 Le segnalazioni cancellate dalla dashboard (Table Editor → reports) spariscono anche dai telefoni: ogni
 10 minuti l'app confronta la sua copia con il server.

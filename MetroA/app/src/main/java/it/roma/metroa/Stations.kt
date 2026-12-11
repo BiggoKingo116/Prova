@@ -29,13 +29,14 @@ class Line(
     val colorDark: Long,
     val soft: Long,
     val softDark: Long,
+    /** La stazione proposta quando non se ne conosce una migliore: Termini, o San Giovanni sulla C. */
+    private val defaultName: String = "Termini",
 ) {
     val name get() = "Metro $id"
     val last get() = stations.lastIndex
     val indices get() = stations.indices
     val span get() = "${stations.first().name} – ${stations.last().name}"
-    /** Termini: la stazione proposta quando non se ne conosce una migliore. */
-    val defaultStation get() = stations.indexOfFirst { it.name == "Termini" }
+    val defaultStation get() = stations.indexOfFirst { it.name == defaultName }.coerceAtLeast(0)
 
     /** Capolinea verso cui va la direzione. */
     fun terminus(d: Direction) = if (d == Direction.TO_END) last else 0
@@ -116,7 +117,7 @@ private val B_TRUNK = listOf(
     Station("Garbatella", 41.8665, 12.4831),
     Station("Piramide", 41.8757, 12.4821, "Roma–Lido, FS"),
     Station("Circo Massimo", 41.8834, 12.4878),
-    Station("Colosseo", 41.8913, 12.4915),
+    Station("Colosseo", 41.8913, 12.4915, "C"),
     Station("Cavour", 41.8951, 12.4938),
     Station("Termini", 41.9010, 12.5002, "A"),
     Station("Castro Pretorio", 41.9062, 12.5055),
@@ -157,7 +158,40 @@ val LINE_B1 = Line(
     B_COLOR, B_COLOR_DARK, B_SOFT, B_SOFT_DARK,
 )
 
-val LINES = listOf(LINE_A, LINE_B, LINE_B1)
+val LINE_C = Line(
+    "C", "MEC", setOf("MEC"),
+    listOf(
+        Station("Pantano", 41.8656, 12.7077),
+        Station("Graniti", 41.8656, 12.6978),
+        Station("Finocchio", 41.8655, 12.6879),
+        Station("Bolognetta", 41.8652, 12.6810),
+        Station("Borghesiana", 41.8648, 12.6666),
+        Station("Fontana Candida", 41.8649, 12.6581),
+        Station("Grotte Celoni", 41.8629, 12.6461),
+        Station("Torre Gaia", 41.8641, 12.6356),
+        Station("Torre Angela", 41.8643, 12.6255),
+        Station("Torrenova", 41.8633, 12.6167),
+        Station("Giardinetti", 41.8640, 12.6103),
+        Station("Torre Maura", 41.8668, 12.5969),
+        Station("Torre Spaccata", 41.8692, 12.5865),
+        Station("Alessandrino", 41.8709, 12.5790),
+        Station("Parco di Centocelle", 41.8745, 12.5684),
+        Station("Mirti", 41.8810, 12.5667),
+        Station("Gardenie", 41.8860, 12.5621),
+        Station("Teano", 41.8894, 12.5514),
+        Station("Malatesta", 41.8873, 12.5402),
+        Station("Pigneto", 41.8883, 12.5286),
+        Station("Lodi", 41.8870, 12.5188),
+        Station("San Giovanni", 41.8855, 12.5098, "A"),
+        Station("Porta Metronia", 41.8826, 12.5035),
+        Station("Colosseo – Fori Imperiali", 41.8913, 12.4913, "B"),
+    ),
+    "TO_PANTANO", "TO_COLOSSEO",
+    0xFF008456, 0xFF3DBB8A, 0xFFCDEBDD, 0xFF113D2B,
+    defaultName = "San Giovanni",
+)
+
+val LINES = listOf(LINE_A, LINE_B, LINE_B1, LINE_C)
 
 /** La linea con questo id; una sconosciuta (dati di versioni precedenti) è la A. */
 fun lineById(id: String?): Line = LINES.firstOrNull { it.id == id } ?: LINE_A

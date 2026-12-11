@@ -59,6 +59,12 @@ class NearbyStationTest {
         assertNull(LINE_B.parseDirection("TO_ANAGNINA"))
         assertEquals("Rebibbia", LINE_B.terminusName(Direction.TO_END))
         assertEquals(11, LINE_B.defaultStation)
+        assertEquals("TO_COLOSSEO", LINE_C.wire(Direction.TO_END))
+        assertEquals("San Giovanni", LINE_C.stations[LINE_C.defaultStation].name)
+        // San Giovanni c'è su A e C: vince la linea che si sta guardando
+        val sg = LINE_A.stations[14]
+        assertEquals(StationRef(LINE_C, 21), whereFrom(sg.lat, sg.lon, 10f, true, preferred = LINE_C).ref)
+        assertEquals(StationRef(LINE_A, 14), whereFrom(sg.lat, sg.lon, 10f, true, preferred = LINE_A).ref)
         // B e B1 hanno lo stesso tratto Laurentina–Bologna, con gli stessi indici
         val trunk = { l: Line -> l.stations.take(15).map { Triple(it.name, it.lat, it.lon) } }
         assertEquals(trunk(LINE_B), trunk(LINE_B1))

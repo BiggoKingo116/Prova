@@ -349,7 +349,7 @@ private fun Header(state: UiState, onRetry: () -> Unit, onSettings: () -> Unit) 
     }
 }
 
-/** Le linee fra cui scegliere: la B1 è la diramazione della B da Bologna a Jonio. */
+/** Le linee fra cui scegliere, in pulsanti della stessa larghezza: la B1 è la diramazione della B da Bologna a Jonio. */
 @Composable
 private fun LinePicker(current: Line, onSelect: (Line) -> Unit) {
     val p = LocalPalette.current
@@ -359,15 +359,15 @@ private fun LinePicker(current: Line, onSelect: (Line) -> Unit) {
             val chosen = l == current
             Surface(
                 onClick = { if (!chosen) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect(l) } },
+                modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(50),
                 color = if (chosen) Color(l.color) else p.surface,
                 border = if (chosen) null else androidx.compose.foundation.BorderStroke(1.dp, p.rule),
             ) {
                 Text(
-                    if (l.id == "B1") "B1 · Jonio" else "Linea ${l.id}",
-                    color = if (chosen) Color.White else p.ink, fontSize = 14.sp,
-                    fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    l.id, color = if (chosen) Color.White else Color(l.color), fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(vertical = 8.dp),
                 )
             }
         }
@@ -380,7 +380,7 @@ private fun Footer(line: Line) {
     Text(
         "Colonna sinistra: verso ${line.stations.first().name}. Destra: verso ${line.stations.last().name}. " +
             "Tocca una stazione per i prossimi passaggi.\n\n" +
-            (if (line != LINE_A) "Fra Laurentina e Bologna passano i treni della B e della B1: qui sono mostrati " +
+            (if (line == LINE_B || line == LINE_B1) "Fra Laurentina e Bologna passano i treni della B e della B1: qui sono mostrati " +
                 "quelli della ${line.id} e quelli dell'altra diramazione diretti a Laurentina.\n\n" else "") +
             "Il feed in tempo reale di Roma Mobilità non include la metropolitana: posizioni e arrivi sono " +
             "calcolati dall'orario programmato (GTFS di Roma Mobilità, dati ATAC) e corretti con le segnalazioni " +

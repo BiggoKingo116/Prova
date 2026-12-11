@@ -137,7 +137,7 @@ private fun TrainsTab(vm: DevViewModel, s: DevState) {
 
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("Dove hai visto il treno", color = p.mute, fontSize = 13.sp)
-        Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.padding(bottom = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LINES.forEach { l ->
                 FilterChip(selected = l == line, label = { Text("Linea ${l.id}") }, colors = chipColors(), onClick = {
                     lineId = l.id; station = l.defaultStation; chosenTrip = null
