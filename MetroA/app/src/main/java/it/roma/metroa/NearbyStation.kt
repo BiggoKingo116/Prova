@@ -75,10 +75,12 @@ fun isLocationOn(context: Context): Boolean =
 
 /**
  * Posizioni del telefono finché qualcuno le raccoglie: prima le ultime note (se recenti), poi gli
- * aggiornamenti da tutte le fonti attive (GPS, rete, "fused"), ogni 5 secondi o 10 metri.
+ * aggiornamenti ogni [intervalMs] o 10 metri. Normalmente da tutte le fonti attive (GPS, rete, "fused") alla
+ * massima precisione; con [lowPower] solo dalla fonte combinata del sistema (o dalla rete) a precisione
+ * "bilanciata", che non tiene acceso il GPS.
  */
 @SuppressLint("MissingPermission")
-fun locationUpdates(context: Context): Flow<Location> = callbackFlow {
+fun locationUpdates(context: Context, intervalMs: Long = 5_000, lowPower: Boolean = false): Flow<Location> = callbackFlow {
     val lm = context.getSystemService(LocationManager::class.java)
     if (lm == null || !hasLocationPermission(context)) {
         close()
@@ -89,7 +91,9 @@ fun locationUpdates(context: Context): Flow<Location> = callbackFlow {
         add(LocationManager.GPS_PROVIDER)
         add(LocationManager.NETWORK_PROVIDER)
     }
-    val providers = candidates.filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+    val enabled = candidates.filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+    val providers = if (!lowPower) enabled
+        else listOfNotNull(enabled.firstOrNull { it != LocationManager.GPS_PROVIDER } ?: enabled.firstOrNull())
 
     // Le ultime posizioni note danno subito un risultato, anche prima del primo aggiornamento
     providers.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
@@ -99,9 +103,9 @@ fun locationUpdates(context: Context): Flow<Location> = callbackFlow {
         .forEach { trySend(it) }
 
     val listener = LocationListenerCompat { trySend(it) }
-    val request = LocationRequestCompat.Builder(5_000)
+    val request = LocationRequestCompat.Builder(intervalMs)
         .setMinUpdateDistanceMeters(10f)
-        .setQuality(LocationRequestCompat.QUALITY_HIGH_ACCURACY)
+        .setQuality(if (lowPower) LocationRequestCompat.QUALITY_BALANCED_POWER_ACCURACY else LocationRequestCompat.QUALITY_HIGH_ACCURACY)
         .build()
     for (p in providers) {
         runCatching {

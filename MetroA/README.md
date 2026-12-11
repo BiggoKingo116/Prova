@@ -35,6 +35,13 @@ Dall'icona ⚙ in alto, con un'anteprima dal vivo di un tratto di linea:
 - **Generale**: tema chiaro/scuro/di sistema, schermo sempre acceso, uso della posizione.
 - **Linea orizzontale** col telefono girato (disattivabile).
 
+## Risparmio energetico
+Impostazioni → Batteria → Risparmio energetico: **No**, **Automatico** (di base: si attiva col risparmio
+energetico del telefono) o **Sempre**. Quando è attivo: treni a scatti e senza animazioni, linea aggiornata ogni
+5 secondi invece che ogni secondo, posizione ogni 30 secondi a precisione "bilanciata" senza GPS (ogni 15 secondi
+durante "Sono sul treno"), sincronizzazione col server ogni 3 minuti, widget aggiornato solo da Android.
+Le scelte di aspetto (movimento fluido, treni che pulsano) restano salvate e tornano quando il risparmio si spegne.
+
 ## Stazioni preferite, widget e avvisi
 - **Preferite**: ☆ nel pannello di una stazione; compaiono in cima con il prossimo treno per direzione e
   si gestiscono (ordine, rimozione) dalle impostazioni.

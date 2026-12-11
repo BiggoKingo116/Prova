@@ -106,7 +106,11 @@ private fun LineScreen(
     var selected by remember { mutableStateOf<Int?>(null) }
     var startingTrip by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
+    // Minuti e arrivi si ricalcolano ogni secondo, ogni 5 col risparmio energetico
+    LaunchedEffect(state.powerSaving) {
+        while (true) { now = System.currentTimeMillis(); delay(if (state.powerSaving) 5_000 else 1_000) }
+    }
+    val shown = settings.forDisplay(state.powerSaving)
 
     Column(
         Modifier.fillMaxSize().background(p.bg)
@@ -195,11 +199,11 @@ private fun LineScreen(
             // Telefono girato: linea in orizzontale (se non disattivato nelle impostazioni)
             val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
             if (landscape && settings.horizontalInLandscape) {
-                HorizontalLineView(state.trains, settings, state.segmentSeconds, selected, state.location.station, myTrain) {
+                HorizontalLineView(state.trains, shown, state.segmentSeconds, selected, state.location.station, myTrain) {
                     selected = it
                 }
             } else {
-                LineView(state.trains, settings, state.segmentSeconds, selected, state.location.station, nextTrains,
+                LineView(state.trains, shown, state.segmentSeconds, selected, state.location.station, nextTrains,
                     myTrainId = myTrain) {
                     selected = it
                 }
@@ -297,6 +301,10 @@ private fun Header(state: UiState, onRetry: () -> Unit, onSettings: () -> Unit) 
             Text("treni in linea", color = p.mute, fontSize = 12.sp)
         }
         IconButton(onClick = onSettings) { Text("⚙", fontSize = 22.sp, color = p.mute) }
+    }
+    if (state.powerSaving) {
+        Text("🔋 Risparmio energetico: linea aggiornata ogni 5 s, posizione ogni 30 s", color = p.mute, fontSize = 12.sp,
+            modifier = Modifier.padding(bottom = 4.dp))
     }
     val progress = state.progress
     Box(Modifier.animateContentSize(spring(stiffness = 400f)).padding(bottom = 6.dp)) {

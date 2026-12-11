@@ -42,7 +42,7 @@ fun SettingsScreen(vm: MetroViewModel, state: UiState, s: AppSettings, onBack: (
             InfoCard(Modifier.padding(top = 8.dp)) {
                 Text("Anteprima", color = p.mute, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
                 Box(Modifier.fillMaxWidth().height(PREVIEW_HEIGHT).clipToBounds()) {
-                    Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true)) { Preview(s, state.segmentSeconds) }
+                    Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true)) { Preview(s.forDisplay(state.powerSaving), state.segmentSeconds) }
                 }
             }
 
@@ -111,12 +111,34 @@ fun SettingsScreen(vm: MetroViewModel, state: UiState, s: AppSettings, onBack: (
             InfoCard {
                 Choice("Forma", TrainStyle.entries, s.trainStyle, { it.label }) { v -> set { it.copy(trainStyle = v) } }
                 Choice("Dimensione", TrainSize.entries, s.trainSize, { it.label }) { v -> set { it.copy(trainSize = v) } }
-                Toggle("Movimento fluido", "Se spento i treni si spostano a scatti, ogni secondo", s.smoothMotion) { v ->
+                Toggle("Movimento fluido",
+                    if (state.powerSaving) "Ora spento dal risparmio energetico" else "Se spento i treni si spostano a scatti, ogni secondo",
+                    s.smoothMotion) { v ->
                     set { it.copy(smoothMotion = v) }
                 }
-                Toggle("Treni fermi che pulsano", "Evidenzia i treni fermi in banchina", s.pulseStopped) { v ->
+                Toggle("Treni fermi che pulsano",
+                    if (state.powerSaving) "Ora spento dal risparmio energetico" else "Evidenzia i treni fermi in banchina",
+                    s.pulseStopped) { v ->
                     set { it.copy(pulseStopped = v) }
                 }
+            }
+
+            Section("Batteria")
+            InfoCard {
+                Choice("Risparmio energetico", PowerSaving.entries, s.powerSaving, { it.label }) { v ->
+                    set { it.copy(powerSaving = v) }
+                }
+                Text(
+                    "Automatico: si attiva quando è acceso il risparmio energetico del telefono. Quando è attivo: " +
+                        "treni a scatti e senza animazioni, linea aggiornata ogni 5 secondi, posizione ogni 30 secondi " +
+                        "senza GPS (ogni 15 in \"Sono sul treno\"), sincronizzazione ogni 3 minuti.",
+                    color = p.mute, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp),
+                )
+                Text(
+                    if (state.powerSaving) "🔋 Adesso è attivo" else "Adesso è spento",
+                    color = if (state.powerSaving) p.lineA else p.mute, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
             }
 
             Section("Generale")

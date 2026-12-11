@@ -139,9 +139,13 @@ private fun TrainMarker(t: Train, along: Dp, across: Dp, horizontal: Boolean, s:
     val appear = remember { Animatable(0f) }
     LaunchedEffect(Unit) { appear.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 300f)) }
     // Fermo in banchina: leggero "respiro"
-    val breathe by rememberInfiniteTransition(label = "sosta").animateFloat(
-        1f, 1.12f, infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "respiro"
-    )
+    // Il "respiro" esiste solo per i treni fermi e solo se richiesto: un'animazione infinita su ogni treno
+    // terrebbe lo schermo a ridisegnarsi di continuo, consumando batteria anche quando non si vede
+    val breathe = if (t.stopped && s.pulseStopped) {
+        rememberInfiniteTransition(label = "sosta").animateFloat(
+            1f, 1.12f, infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "respiro"
+        ).value
+    } else 1f
     // Misure di un treno disegnato in verticale; in orizzontale il vagone si gira
     val (w0, h0) = when (s.trainStyle) {
         TrainStyle.ARROW -> 26f to 18f
@@ -156,7 +160,7 @@ private fun TrainMarker(t: Train, along: Dp, across: Dp, horizontal: Boolean, s:
     Box(
         Modifier.offset(x = x, y = y)
             .graphicsLayer { alpha = appear.value; scaleX = appear.value; scaleY = appear.value }
-            .scale(if (t.stopped && s.pulseStopped) breathe else 1f)
+            .scale(breathe)
             .size(w.dp, h.dp)
             .clip(if (s.trainStyle == TrainStyle.DOT) CircleShape else RoundedCornerShape((minOf(w, h) / 2).dp))
             .background(color)

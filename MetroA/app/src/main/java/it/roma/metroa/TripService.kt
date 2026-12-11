@@ -196,7 +196,13 @@ class TripService : Service() {
         if (scope == null) {
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Main).also { s ->
                 s.launch {
-                    locationUpdates(this@TripService).collect { loc ->
+                    // Col risparmio energetico la posizione arriva ogni 15 s, senza GPS acceso di continuo:
+                    // qualche stazione in più può sfuggire, e "Siamo a …" la segna a mano
+                    val saving = isSaving(
+                        SettingsStore(getSharedPreferences("settings", 0)).load().powerSaving,
+                        getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true,
+                    )
+                    locationUpdates(this@TripService, intervalMs = if (saving) 15_000 else 5_000, lowPower = saving).collect { loc ->
                         TripTracker.onLocation(this@TripService, loc.latitude, loc.longitude,
                             if (loc.hasAccuracy()) loc.accuracy else 1000f, loc.time)
                     }

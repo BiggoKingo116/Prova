@@ -44,6 +44,8 @@ data class UiState(
     val trainAlert: TrainAlert? = null,
     /** Messaggio da mostrare una volta, per esempio una segnalazione rifiutata dal server. */
     val notice: String? = null,
+    /** Risparmio energetico attivo adesso (scelto, o automatico col risparmio energetico del telefono). */
+    val powerSaving: Boolean = false,
 )
 
 class MetroViewModel(app: Application) : AndroidViewModel(app) {
@@ -74,6 +76,7 @@ class MetroViewModel(app: Application) : AndroidViewModel(app) {
         _settings.value = new
         settingsStore.save(new)
         if (new.useLocation != old.useLocation) startLocation()
+        if (new.powerSaving != old.powerSaving) checkPowerSaving()
         if (new.favorites != old.favorites) updateWidget()
     }
 
@@ -133,17 +136,37 @@ class MetroViewModel(app: Application) : AndroidViewModel(app) {
      * server ogni minuto, posizione del telefono di continuo.
      */
     suspend fun poll() {
-        startLocation()
+        checkPowerSaving(force = true)
         try {
-            var tick = 0
+            var lastSync = 0L
             while (true) {
-                if (tick++ % 60 == 0) { sync(); updateWidget() }
+                checkPowerSaving()
+                val saving = _state.value.powerSaving
+                val now = System.currentTimeMillis()
+                // Server ogni minuto, ogni 3 col risparmio energetico; il widget si aggiorna da solo ogni 30 minuti
+                if (now - lastSync >= if (saving) 180_000 else 60_000) {
+                    lastSync = now
+                    sync()
+                    if (!saving) updateWidget()
+                }
                 refresh()
-                delay(1_000)
+                delay(if (saving) 5_000 else 1_000)
             }
         } finally {
             locationJob?.cancel() // app in background: niente GPS
         }
+    }
+
+    /**
+     * Aggiorna lo stato del risparmio energetico (impostazione dell'app o risparmio energetico del telefono);
+     * se cambia, la posizione si richiede di nuovo col ritmo giusto.
+     */
+    private fun checkPowerSaving(force: Boolean = false) {
+        val pm = getApplication<Application>().getSystemService(android.os.PowerManager::class.java)
+        val saving = isSaving(_settings.value.powerSaving, pm?.isPowerSaveMode == true)
+        if (!force && saving == _state.value.powerSaving) return
+        _state.update { it.copy(powerSaving = saving) }
+        startLocation()
     }
 
     private var locationJob: Job? = null
@@ -164,7 +187,9 @@ class MetroViewModel(app: Application) : AndroidViewModel(app) {
         val precise = hasPreciseLocation(app)
         _state.update { if (it.location is Where.Found) it else it.copy(location = Where.Searching) }
         var best: android.location.Location? = null
-        locationUpdates(app).collect { loc ->
+        // Col risparmio energetico: ogni 30 s, senza tenere acceso il GPS (basta per "sei a …")
+        val saving = _state.value.powerSaving
+        locationUpdates(app, intervalMs = if (saving) 30_000 else 5_000, lowPower = saving).collect { loc ->
             val acc = if (loc.hasAccuracy()) loc.accuracy else 100f
             if (!isBetterFix(loc.time, acc, best?.time, best?.let { if (it.hasAccuracy()) it.accuracy else 100f })) return@collect
             best = loc

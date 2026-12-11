@@ -6,6 +6,15 @@ enum class TrainStyle(val label: String) { ARROW("Freccia"), DOT("Pallino"), CAR
 enum class TrainSize(val label: String, val scale: Float) { SMALL("Piccoli", 0.8f), MEDIUM("Medi", 1f), LARGE("Grandi", 1.3f) }
 enum class NextTrainLabels(val label: String) { NONE("No"), TO_BATTISTINI("↑ Battistini"), TO_ANAGNINA("↓ Anagnina"), BOTH("Entrambi") }
 enum class ThemeMode(val label: String) { SYSTEM("Sistema"), LIGHT("Chiaro"), DARK("Scuro") }
+/** Risparmio energetico: spento, automatico (segue il risparmio energetico del telefono) o sempre attivo. */
+enum class PowerSaving(val label: String) { OFF("No"), AUTO("Automatico"), ON("Sempre") }
+
+/** Il risparmio energetico è attivo adesso? [systemSaver]: il telefono ha il suo risparmio energetico acceso. */
+fun isSaving(setting: PowerSaving, systemSaver: Boolean) = when (setting) {
+    PowerSaving.OFF -> false
+    PowerSaving.AUTO -> systemSaver
+    PowerSaving.ON -> true
+}
 
 /** Preferenze dell'utente; i valori predefiniti riproducono l'aspetto originale dell'app. */
 data class AppSettings(
@@ -33,7 +42,12 @@ data class AppSettings(
     val alertLeadMinutes: Int = 2,
     /** Durante "sono sul treno" condivide anche il percorso GPS (visibile solo al gestore del database). Scelta dell'utente. */
     val shareGpsTrack: Boolean = false,
+    /** Meno animazioni, aggiornamenti più radi e posizione meno frequente; di base segue il telefono. */
+    val powerSaving: PowerSaving = PowerSaving.AUTO,
 ) {
+    /** Come disegnare la linea: col risparmio energetico niente movimento continuo né "respiro" dei treni fermi. */
+    fun forDisplay(saving: Boolean) = if (saving) copy(smoothMotion = false, pulseStopped = false) else this
+
     companion object {
         const val MIN_SPACING = 36
         const val MAX_SPACING = 96
@@ -67,6 +81,7 @@ class SettingsStore(private val prefs: SharedPreferences) {
             alertLeadMinutes = prefs.getInt("alertLeadMinutes", d.alertLeadMinutes)
                 .takeIf { it in AppSettings.ALERT_LEADS } ?: d.alertLeadMinutes,
             shareGpsTrack = prefs.getBoolean("shareGpsTrack", d.shareGpsTrack),
+            powerSaving = enumPref("powerSaving", d.powerSaving),
         )
     }
 
@@ -87,6 +102,7 @@ class SettingsStore(private val prefs: SharedPreferences) {
             .putBoolean("horizontalInLandscape", s.horizontalInLandscape)
             .putInt("alertLeadMinutes", s.alertLeadMinutes)
             .putBoolean("shareGpsTrack", s.shareGpsTrack)
+            .putString("powerSaving", s.powerSaving.name)
             .apply()
     }
 

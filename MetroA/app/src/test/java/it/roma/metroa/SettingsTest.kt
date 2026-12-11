@@ -34,6 +34,24 @@ class SettingsTest {
         assertEquals(60f, fixed[4] - fixed[3], 0f)
     }
 
+    @Test fun powerSavingFollowsSettingAndPhone() {
+        assertFalse(isSaving(PowerSaving.OFF, systemSaver = true))   // spento: anche col risparmio del telefono
+        assertTrue(isSaving(PowerSaving.ON, systemSaver = false))    // sempre: anche senza
+        assertTrue(isSaving(PowerSaving.AUTO, systemSaver = true))   // automatico: segue il telefono
+        assertFalse(isSaving(PowerSaving.AUTO, systemSaver = false))
+        assertEquals(PowerSaving.AUTO, AppSettings().powerSaving)    // di base automatico
+    }
+
+    @Test fun powerSavingTurnsOffAnimationsButKeepsChoices() {
+        val s = AppSettings(smoothMotion = true, pulseStopped = true, trainStyle = TrainStyle.CAR)
+        val saving = s.forDisplay(saving = true)
+        assertFalse(saving.smoothMotion)
+        assertFalse(saving.pulseStopped)
+        assertEquals(TrainStyle.CAR, saving.trainStyle)
+        // Le scelte dell'utente restano: quando il risparmio si spegne tornano come prima
+        assertEquals(s, s.forDisplay(saving = false))
+    }
+
     @Test fun favoritesKeepOrderAndToggle() {
         val s = AppSettings().toggleFavorite(11).toggleFavorite(3)
         assertEquals(listOf(11, 3), s.favorites)
